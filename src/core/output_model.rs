@@ -83,6 +83,13 @@ pub enum DisplayRule {
         /// Canonical keys mapped to human labels recursively.
         labels: std::collections::BTreeMap<String, String>,
     },
+    /// Keep a nested array of records as a table in human cards.
+    NestedTable {
+        /// Canonical array selector within the record.
+        field: String,
+        /// Nonempty, ordered list of literal record keys. Missing values are blank.
+        columns: Vec<String>,
+    },
     /// Show an absolute timestamp followed by its relative age or remaining time.
     Timestamp {
         /// Canonical RFC3339 timestamp selector.
