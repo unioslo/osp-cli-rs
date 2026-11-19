@@ -166,6 +166,10 @@ blocks are unchanged; presentation presets leave the setting at `auto`.
 
 A nested comparison table is a nonempty array of objects with at most eight
 nonblank columns (`MAX_NESTED_TABLE_COLUMNS`); wider object arrays remain lists.
+Producers can declare a card's nested table with `DisplayRule::NestedTable`.
+It uses the supplied column order, keeps all-empty columns, and shows missing
+values as blank cells. Declared arrays skip automatic column selection and
+single-field reduction. Table width fitting still applies.
 By default, cards omit empty fields after human projection and reduction, and
 tables drop columns empty in every row. At UI verbosity 1 or higher (`-v`),
 empty card fields and all-empty table columns remain visible. Verbosity leaves

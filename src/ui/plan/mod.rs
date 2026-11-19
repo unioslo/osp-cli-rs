@@ -182,10 +182,10 @@ fn plan_table(
 }
 
 fn nested_table(value: &ValueProjection) -> Option<&ProjectedTable> {
-    value
-        .table
-        .as_ref()
-        .filter(|table| !table.rows.is_empty() && table.headers.len() <= MAX_NESTED_TABLE_COLUMNS)
+    value.table.as_ref().filter(|table| {
+        value.declared_table
+            || (!table.rows.is_empty() && table.headers.len() <= MAX_NESTED_TABLE_COLUMNS)
+    })
 }
 
 fn has_nested_table(record: &RecordProjection) -> bool {
@@ -202,7 +202,11 @@ fn plan_record(
 ) -> RecordLayout {
     let mut layout: RecordLayout = record
         .iter()
-        .filter(|(key, _)| settings.verbosity > 0 || !super::projection::empty_value(&map[key]))
+        .filter(|(key, value)| {
+            settings.verbosity > 0
+                || nested_table(value).is_some()
+                || !super::projection::empty_value(&map[key])
+        })
         .map(|(key, value)| {
             let mut row = KeyValueRow {
                 list_grid: None,

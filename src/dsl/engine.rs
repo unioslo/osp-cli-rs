@@ -462,6 +462,7 @@ fn forget_formatting(meta: &mut OutputMeta, synthesized: &[String]) {
         | DisplayRule::Divide { field, .. }
         | DisplayRule::StripQualifier { field, .. }
         | DisplayRule::Labels { field, .. }
+        | DisplayRule::NestedTable { field, .. }
         | DisplayRule::Timestamp { field }
         | DisplayRule::Warning { field }
         | DisplayRule::ValueStyle { field, .. }

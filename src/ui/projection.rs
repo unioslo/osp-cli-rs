@@ -6,7 +6,9 @@ use super::style::{CellStyle, StyleToken};
 use super::text::sanitize_human_text;
 use crate::core::document::{DocBlock, Document};
 use crate::core::output::OutputFormat;
-use crate::core::output_model::{ColumnAlignment, OutputDocument, OutputItems, OutputResult};
+use crate::core::output_model::{
+    ColumnAlignment, DisplayRule, OutputDocument, OutputItems, OutputResult,
+};
 use crate::core::row::Row;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,12 +36,37 @@ pub(super) struct ProjectedTable {
 pub(super) struct ValueProjection {
     pub style: Option<CellStyle>,
     pub table: Option<ProjectedTable>,
+    pub declared_table: bool,
     pub fields: RecordProjection,
 }
 
 pub(super) type RecordProjection = Vec<(String, ValueProjection)>;
 
 type FieldStyles = BTreeMap<Vec<String>, CellStyle>;
+type NestedTables = BTreeMap<Vec<String>, Vec<String>>;
+
+#[derive(Default)]
+struct RowDisplay {
+    styles: FieldStyles,
+    tables: NestedTables,
+}
+
+impl RowDisplay {
+    fn new(value: &Value, rules: &[DisplayRule]) -> Self {
+        Self {
+            styles: field_styles(value, rules),
+            tables: rules
+                .iter()
+                .filter_map(|rule| match rule {
+                    DisplayRule::NestedTable { field, columns } if !columns.is_empty() => {
+                        Some((field_path(value, field), columns.clone()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        }
+    }
+}
 
 fn field_path(value: &Value, selector: &str) -> Vec<String> {
     if value.get(selector).is_some() {
@@ -79,8 +106,7 @@ fn apply_swatches(value: &mut Value, raw: &Value, rules: &[crate::core::DisplayR
     }
 }
 
-fn field_styles(value: &Value, rules: &[crate::core::DisplayRule]) -> FieldStyles {
-    use crate::core::DisplayRule;
+fn field_styles(value: &Value, rules: &[DisplayRule]) -> FieldStyles {
     let mut styles = FieldStyles::new();
     for rule in rules {
         if let DisplayRule::Command { field } = rule {
@@ -126,23 +152,25 @@ fn field_styles(value: &Value, rules: &[crate::core::DisplayRule]) -> FieldStyle
 fn project_record(
     row: &Row,
     path: &[String],
-    styles: &FieldStyles,
+    display: &RowDisplay,
     keep_empty: bool,
 ) -> RecordProjection {
     row.iter()
         .map(|(key, value)| {
             let mut path = path.to_vec();
             path.push(key.clone());
+            let columns = display.tables.get(&path).map(Vec::as_slice);
             (
                 key.clone(),
                 ValueProjection {
-                    style: styles.get(&path).cloned(),
-                    table: value
-                        .as_array()
-                        .and_then(|items| project_array(items, &path, styles, keep_empty)),
+                    style: display.styles.get(&path).cloned(),
+                    table: value.as_array().and_then(|items| {
+                        project_array(items, &path, &display.styles, keep_empty, columns)
+                    }),
+                    declared_table: columns.is_some(),
                     fields: value
                         .as_object()
-                        .map(|row| project_record(row, &path, styles, keep_empty))
+                        .map(|row| project_record(row, &path, display, keep_empty))
                         .unwrap_or_default(),
                 },
             )
@@ -155,12 +183,16 @@ fn project_array(
     path: &[String],
     styles: &FieldStyles,
     keep_empty: bool,
+    columns: Option<&[String]>,
 ) -> Option<ProjectedTable> {
     let rows = items
         .iter()
         .map(|item| item.as_object().cloned())
         .collect::<Option<Vec<_>>>()?;
-    let mut table = project_table(&rows, &[], &[], keep_empty);
+    let mut table = match columns {
+        Some(columns) => project_table_with_headers(&rows, columns, &[], true),
+        None => project_table(&rows, &[], &[], keep_empty),
+    };
     table.cell_styles = table
         .rows
         .iter()
@@ -188,7 +220,7 @@ fn project_array(
     Some(table)
 }
 
-fn style_table(table: &mut ProjectedTable, styles: &[FieldStyles]) {
+fn style_table(table: &mut ProjectedTable, row_display: &[RowDisplay]) {
     table.cell_styles = table
         .rows
         .iter()
@@ -198,9 +230,9 @@ fn style_table(table: &mut ProjectedTable, styles: &[FieldStyles]) {
                 .headers
                 .iter()
                 .map(|header| {
-                    styles
+                    row_display
                         .get(index)
-                        .and_then(|styles| styles.get(&vec![header.clone()]))
+                        .and_then(|display| display.styles.get(&vec![header.clone()]))
                         .cloned()
                 })
                 .collect()
@@ -236,24 +268,27 @@ pub(super) fn empty_value(value: &Value) -> bool {
     }
 }
 
-fn reduce_record(row: &mut Row, path: &[String], styles: &mut FieldStyles, keep_empty: bool) {
+fn reduce_record(row: &mut Row, path: &[String], display: &mut RowDisplay, keep_empty: bool) {
     for (key, value) in row {
         let mut path = path.to_vec();
         path.push(key.clone());
-        reduce_value(value, &path, styles, keep_empty);
+        reduce_value(value, &path, display, keep_empty);
     }
 }
 
-fn reduce_value(value: &mut Value, path: &[String], styles: &mut FieldStyles, keep_empty: bool) {
+fn reduce_value(value: &mut Value, path: &[String], display: &mut RowDisplay, keep_empty: bool) {
     match value {
-        Value::Object(row) => reduce_record(row, path, styles, keep_empty),
+        Value::Object(row) => reduce_record(row, path, display, keep_empty),
         Value::Array(items) => {
             for (index, item) in items.iter_mut().enumerate() {
                 let mut path = path.to_vec();
                 path.push(index.to_string());
-                reduce_value(item, &path, styles, keep_empty);
+                reduce_value(item, &path, display, keep_empty);
             }
-            if items.is_empty() || !items.iter().all(Value::is_object) {
+            if display.tables.contains_key(path)
+                || items.is_empty()
+                || !items.iter().all(Value::is_object)
+            {
                 return;
             }
             let keys = items
@@ -274,7 +309,7 @@ fn reduce_value(value: &mut Value, path: &[String], styles: &mut FieldStyles, ke
                         .and_then(|row| row.remove(key))
                         .unwrap_or(Value::Null);
                 }
-                *styles = std::mem::take(styles)
+                display.styles = std::mem::take(&mut display.styles)
                     .into_iter()
                     .map(|(mut address, style)| {
                         if let Some(suffix) = address.strip_prefix(path) {
@@ -301,8 +336,8 @@ fn reduce_value(value: &mut Value, path: &[String], styles: &mut FieldStyles, ke
 
 fn reduce_output(
     output: &mut OutputResult,
-    styles: &mut [FieldStyles],
-    grouped_styles: &mut [Vec<FieldStyles>],
+    row_display: &mut [RowDisplay],
+    grouped_display: &mut [Vec<RowDisplay>],
     keep_empty: bool,
 ) {
     match &mut output.items {
@@ -311,22 +346,29 @@ fn reduce_output(
                 reduce_record(
                     row,
                     &[],
-                    styles.get_mut(index).unwrap_or(&mut FieldStyles::new()),
+                    row_display
+                        .get_mut(index)
+                        .unwrap_or(&mut RowDisplay::default()),
                     keep_empty,
                 );
             }
         }
         OutputItems::Groups(groups) => {
             for (index, group) in groups.iter_mut().enumerate() {
-                reduce_record(&mut group.groups, &[], &mut FieldStyles::new(), keep_empty);
+                reduce_record(
+                    &mut group.groups,
+                    &[],
+                    &mut RowDisplay::default(),
+                    keep_empty,
+                );
                 reduce_record(
                     &mut group.aggregates,
                     &[],
-                    &mut FieldStyles::new(),
+                    &mut RowDisplay::default(),
                     keep_empty,
                 );
                 for (row_index, row) in group.rows.iter_mut().enumerate() {
-                    reduce_record(row, &[], &mut grouped_styles[index][row_index], keep_empty);
+                    reduce_record(row, &[], &mut grouped_display[index][row_index], keep_empty);
                 }
             }
         }
@@ -336,7 +378,7 @@ fn reduce_output(
             match block {
                 DocBlock::Section { blocks: body, .. } => blocks(body, keep_empty),
                 DocBlock::Data { value } => {
-                    reduce_value(value, &[], &mut FieldStyles::new(), keep_empty)
+                    reduce_value(value, &[], &mut RowDisplay::default(), keep_empty)
                 }
                 _ => {}
             }
@@ -362,7 +404,9 @@ fn project_document_tables(
             DocBlock::Data {
                 value: Value::Array(items),
             } => {
-                if let Some(table) = project_array(items, &[], &FieldStyles::new(), keep_empty) {
+                if let Some(table) =
+                    project_array(items, &[], &FieldStyles::new(), keep_empty, None)
+                {
                     tables.insert(path.clone(), table);
                 }
             }
@@ -377,7 +421,7 @@ pub(super) fn project(
     format: OutputFormat,
     settings: &ResolvedRenderSettings,
 ) -> HumanProjection {
-    let (mut display, mut styles) = if output.meta.document_rows {
+    let (mut display, mut row_display) = if output.meta.document_rows {
         (output.clone(), Vec::new())
     } else {
         display_output(output, format, settings.color)
@@ -386,14 +430,14 @@ pub(super) fn project(
         localize_timestamps(&mut display);
     }
     let source_row_count = output.as_rows().map(<[Row]>::len);
-    let mut grouped_styles = match &output.items {
+    let mut grouped_display = match &output.items {
         OutputItems::Groups(groups) => groups
             .iter()
             .map(|group| {
                 crate::core::output_model::group_rows(group)
                     .iter()
                     .map(|row| {
-                        field_styles(&Value::Object(row.clone()), &output.meta.display_rules)
+                        RowDisplay::new(&Value::Object(row.clone()), &output.meta.display_rules)
                     })
                     .collect::<Vec<_>>()
             })
@@ -427,9 +471,12 @@ pub(super) fn project(
         None
     };
     sanitize_output(&mut display);
-    // Style addresses follow the same sanitized field names as the data.
-    for row in styles.iter_mut().chain(grouped_styles.iter_mut().flatten()) {
-        *row = std::mem::take(row)
+    // Display metadata follows the same sanitized field names as the data.
+    for row in row_display
+        .iter_mut()
+        .chain(grouped_display.iter_mut().flatten())
+    {
+        row.styles = std::mem::take(&mut row.styles)
             .into_iter()
             .map(|(path, style)| {
                 (
@@ -440,12 +487,21 @@ pub(super) fn project(
                 )
             })
             .collect();
+        row.tables = std::mem::take(&mut row.tables)
+            .into_iter()
+            .map(|(path, columns)| {
+                (
+                    path.iter().map(|key| sanitize_human_text(key)).collect(),
+                    columns.iter().map(|key| sanitize_human_text(key)).collect(),
+                )
+            })
+            .collect();
     }
     if format != OutputFormat::Value {
         reduce_output(
             &mut display,
-            &mut styles,
-            &mut grouped_styles,
+            &mut row_display,
+            &mut grouped_display,
             settings.verbosity > 0,
         );
     }
@@ -460,7 +516,7 @@ pub(super) fn project(
             if !matches!(format, OutputFormat::Markdown | OutputFormat::Value) {
                 summarize_table(&mut table, rows);
             }
-            style_table(&mut table, &styles);
+            style_table(&mut table, &row_display);
             vec![table]
         }
         OutputItems::Groups(groups) => groups
@@ -468,7 +524,7 @@ pub(super) fn project(
             .enumerate()
             .map(|(index, group)| {
                 let rows = crate::core::output_model::group_rows(group);
-                let styles = &grouped_styles[index];
+                let row_display = &grouped_display[index];
                 let mut table = project_table(
                     &rows,
                     &display.meta.key_index,
@@ -478,7 +534,7 @@ pub(super) fn project(
                 if !matches!(format, OutputFormat::Markdown | OutputFormat::Value) {
                     summarize_table(&mut table, &rows);
                 }
-                style_table(&mut table, styles);
+                style_table(&mut table, row_display);
                 table
             })
             .collect(),
@@ -491,7 +547,7 @@ pub(super) fn project(
                 project_record(
                     row,
                     &[],
-                    styles.get(index).unwrap_or(&FieldStyles::new()),
+                    row_display.get(index).unwrap_or(&RowDisplay::default()),
                     settings.verbosity > 0,
                 )
             })
@@ -507,7 +563,7 @@ pub(super) fn project(
                         project_record(
                             row,
                             &[],
-                            &grouped_styles[index][row_index],
+                            &grouped_display[index][row_index],
                             settings.verbosity > 0,
                         )
                     })
@@ -687,16 +743,15 @@ fn display_output(
     output: &OutputResult,
     format: OutputFormat,
     color: bool,
-) -> (OutputResult, Vec<FieldStyles>) {
+) -> (OutputResult, Vec<RowDisplay>) {
     let mut display = output.clone();
-    let mut row_styles = Vec::new();
+    let mut row_display = Vec::new();
     if let OutputItems::Rows(rows) = &mut display.items {
         for row in rows.iter_mut() {
             let mut original = Value::Object(std::mem::take(row));
             let raw = original.clone();
-            let mut styles = field_styles(&raw, &output.meta.display_rules);
+            let mut presentation = RowDisplay::new(&raw, &output.meta.display_rules);
             for rule in &output.meta.display_rules {
-                use crate::core::output_model::DisplayRule;
                 match rule {
                     DisplayRule::Join { field, separator } => {
                         map_display_values(&mut original, field, &|value| {
@@ -764,7 +819,7 @@ fn display_output(
                             *text = name.to_owned();
                         }
                     }),
-                    DisplayRule::Labels { .. } => {}
+                    DisplayRule::Labels { .. } | DisplayRule::NestedTable { .. } => {}
                     DisplayRule::Timestamp { field } => {
                         map_display_values(&mut original, field, &|value| {
                             if let Some(text) = value.as_str()
@@ -935,7 +990,7 @@ fn display_output(
                                 index += 1;
                                 keep
                             });
-                            retain_array_styles(&mut styles, &path, &retained);
+                            retain_array_styles(&mut presentation.styles, &path, &retained);
                         }
                     }
                     DisplayRule::SuffixWhenTrue {
@@ -999,20 +1054,25 @@ fn display_output(
             }
             *row = if let Some(columns) = &output.meta.display_columns {
                 let labels = display_labels(output, columns);
-                let mut selected_styles = FieldStyles::new();
+                let mut selected = RowDisplay::default();
                 let row = columns
                     .iter()
                     .enumerate()
                     .map(|(index, selector)| {
                         let path = field_path(&original, selector);
                         let label = &labels[index];
-                        for (address, style) in &styles {
-                            if let Some(suffix) = address.strip_prefix(path.as_slice()) {
-                                let mut address = vec![label.clone()];
-                                address.extend_from_slice(suffix);
-                                selected_styles.insert(address, style.clone());
-                            }
-                        }
+                        select_display_paths(
+                            &presentation.styles,
+                            &mut selected.styles,
+                            &path,
+                            label,
+                        );
+                        select_display_paths(
+                            &presentation.tables,
+                            &mut selected.tables,
+                            &path,
+                            label,
+                        );
                         (
                             label.clone(),
                             display_path(&original, selector)
@@ -1021,13 +1081,13 @@ fn display_output(
                         )
                     })
                     .collect();
-                styles = selected_styles;
+                presentation = selected;
                 row
             } else {
                 original.as_object().cloned().unwrap_or_default()
             };
             for rule in &output.meta.display_rules {
-                if let crate::core::DisplayRule::Labels { field, labels } = rule {
+                if let DisplayRule::Labels { field, labels } = rule {
                     let mut value = Value::Object(std::mem::take(row));
                     if let Some(columns) = &output.meta.display_columns {
                         let headings = display_labels(output, columns);
@@ -1037,17 +1097,31 @@ fn display_output(
                                 || column.starts_with(&format!("{field}/"))
                             {
                                 if let Some(value) = value.get_mut(&heading) {
+                                    label_table_keys(
+                                        &mut presentation.tables,
+                                        std::slice::from_ref(&heading),
+                                        labels,
+                                    );
                                     label_record_keys(value, labels);
                                 }
                             } else if let Some(relative) = field.strip_prefix(&format!("{column}."))
                                 && let Some(value) = value.get_mut(&heading)
                             {
+                                let mut path = vec![heading];
+                                path.extend(field_path(value, relative));
+                                label_table_keys(&mut presentation.tables, &path, labels);
                                 map_display_values(value, relative, &|value| {
                                     label_record_keys(value, labels)
                                 });
                             }
                         }
                     } else {
+                        let path = if field.is_empty() {
+                            Vec::new()
+                        } else {
+                            field_path(&value, field)
+                        };
+                        label_table_keys(&mut presentation.tables, &path, labels);
                         map_display_values(&mut value, field, &|value| {
                             label_record_keys(value, labels)
                         });
@@ -1055,7 +1129,7 @@ fn display_output(
                     *row = value.as_object().cloned().unwrap_or_default();
                 }
             }
-            row_styles.push(styles);
+            row_display.push(presentation);
         }
         if let Some(columns) = &output.meta.display_columns {
             let labels = display_labels(output, columns);
@@ -1076,7 +1150,38 @@ fn display_output(
             display.meta.display_columns = Some(display.meta.key_index.clone());
         }
     }
-    (display, row_styles)
+    (display, row_display)
+}
+
+fn select_display_paths<T: Clone>(
+    source: &BTreeMap<Vec<String>, T>,
+    selected: &mut BTreeMap<Vec<String>, T>,
+    path: &[String],
+    label: &str,
+) {
+    for (address, metadata) in source {
+        if let Some(suffix) = address.strip_prefix(path) {
+            let mut address = vec![label.to_owned()];
+            address.extend_from_slice(suffix);
+            selected.insert(address, metadata.clone());
+        }
+    }
+}
+
+fn label_table_keys(tables: &mut NestedTables, path: &[String], labels: &BTreeMap<String, String>) {
+    *tables = std::mem::take(tables)
+        .into_iter()
+        .map(|(mut address, mut columns)| {
+            if address.starts_with(path) {
+                for key in address[path.len()..].iter_mut().chain(&mut columns) {
+                    if let Some(label) = labels.get(key) {
+                        key.clone_from(label);
+                    }
+                }
+            }
+            (address, columns)
+        })
+        .collect();
 }
 
 fn format_date(text: &str, pattern: &str) -> Option<String> {
@@ -1255,13 +1360,22 @@ fn summarize_table(table: &mut ProjectedTable, rows: &[Row]) {
     }
 }
 
-pub(super) fn project_table(
+fn project_table(
     rows: &[Row],
     key_index: &[String],
     column_align: &[ColumnAlignment],
     keep_empty: bool,
 ) -> ProjectedTable {
-    let all_headers = headers_for_rows(rows, key_index);
+    let headers = headers_for_rows(rows, key_index);
+    project_table_with_headers(rows, &headers, column_align, keep_empty)
+}
+
+fn project_table_with_headers(
+    rows: &[Row],
+    all_headers: &[String],
+    column_align: &[ColumnAlignment],
+    keep_empty: bool,
+) -> ProjectedTable {
     let all_rows = rows
         .iter()
         .map(|row| {
@@ -1292,7 +1406,6 @@ pub(super) fn project_table(
             .iter()
             .enumerate()
             .flat_map(|(row_index, row)| {
-                let all_headers = &all_headers;
                 visible_columns
                     .iter()
                     .enumerate()
