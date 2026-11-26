@@ -530,8 +530,11 @@ is not a shell: commands keep their meaning, and leaving a shell such as `ldap`
 with `exit` does not stop it.
 
 Each submitted line produces a `command` event
-with `line`, `output` events with `stream` and plain `text`, and `http` events
-with `method`, sanitized `url`, `status` (null for transport failure), and
+with `line`; a `source` line that starts while recording is one event with all
+of its output. A recording started inside a sourced file records each later
+line of that file as its own event, and `recording stop` inside one keeps what
+the file showed before it. The `command` event is followed by `output` events
+with `stream` and plain `text`, and `http` events with `method`, sanitized `url`, `status` (null for transport failure), and
 `duration_ms`. HTTP events reuse command diagnostics, independent of `-v`.
 Headers and request/response bodies are never captured. Leading-space lines,
 sensitive command arguments, and explicit secret-display commands are omitted,

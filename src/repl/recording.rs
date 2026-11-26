@@ -30,23 +30,41 @@ pub(crate) struct Capture(Arc<Mutex<Captured>>);
 struct Captured {
     events: Vec<Value>,
     secrets: Vec<String>,
+    /// Set once the events went to a recording that has since stopped.
+    closed: bool,
+}
+
+/// What the running line means for the recording.
+#[derive(Clone)]
+enum Frame {
+    /// The line is recorded, including nested source/pagination lines.
+    Recorded(Capture),
+    /// The line was deliberately left out, and so are its nested lines.
+    Skipped,
+    /// Nothing was recording when the line started, so each nested line
+    /// is recorded on its own once a recording starts.
+    Idle,
 }
 
 thread_local! {
-    // The outer submitted line owns nested source/pagination execution too.
-    static ACTIVE: RefCell<Option<Option<Capture>>> = const { RefCell::new(None) };
+    static ACTIVE: RefCell<Option<Frame>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct Scope;
+/// Restores the enclosing line's frame when a line finishes.
+pub(crate) struct Scope(Option<Frame>);
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        ACTIVE.with(|active| active.replace(None));
+        let previous = self.0.take();
+        ACTIVE.with(|active| active.replace(previous));
     }
 }
 
 pub(crate) fn current() -> Option<Capture> {
-    ACTIVE.with(|active| active.borrow().clone().flatten())
+    ACTIVE.with(|active| match &*active.borrow() {
+        Some(Frame::Recorded(capture)) => Some(capture.clone()),
+        _ => None,
+    })
 }
 
 impl Recording {
@@ -85,8 +103,30 @@ impl Recording {
         let Some(mut file) = state.file.take() else {
             return Ok(None);
         };
+        // A running line (such as `source`) that stops the recording keeps
+        // what it showed so far; later lines start their own entries.
+        let running = ACTIVE.with(|active| {
+            let mut active = active.borrow_mut();
+            match active.take() {
+                Some(Frame::Recorded(capture)) => {
+                    *active = Some(Frame::Idle);
+                    Some(capture)
+                }
+                other => {
+                    *active = other;
+                    None
+                }
+            }
+        });
+        let path = state.path.take();
+        if let Some(capture) = running
+            && let Ok(mut captured) = capture.0.lock()
+        {
+            captured.closed = true;
+            write_events(&mut file, &captured).into_diagnostic()?;
+        }
         file.flush().into_diagnostic()?;
-        Ok(state.path.take())
+        Ok(path)
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -127,71 +167,77 @@ impl Recording {
         line: &str,
         config: &ResolvedConfig,
     ) -> Option<(Scope, Option<Capture>)> {
-        if ACTIVE.with(|active| active.borrow().is_some()) {
+        let previous = ACTIVE.with(|active| active.borrow().clone());
+        if matches!(previous, Some(Frame::Recorded(_) | Frame::Skipped)) {
             return None;
         }
-        let capture = self
-            .0
-            .lock()
-            .ok()
-            .filter(|state| state.file.is_some())
-            .and_then(|_| {
-                let tokens = shell_words::split(line).ok()?;
-                if line.starts_with(' ')
-                    || line.trim().is_empty()
-                    || super::history_store::is_sensitive_line(line)
-                    || tokens.iter().any(|token| token == "--show-secrets")
-                    || tokens.first().is_some_and(|token| token == "recording")
-                {
-                    return None;
-                }
-                let secrets: Vec<String> = config
-                    .values()
-                    .iter()
-                    .filter(|(key, entry)| is_sensitive_key(key) || entry.value.is_secret())
-                    .filter_map(|(_, entry)| match entry.value.reveal() {
-                        crate::config::ConfigValue::String(value) if !value.is_empty() => {
-                            Some(value.clone())
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let mut line = line.to_owned();
-                for secret in &secrets {
-                    line = line.replace(secret, "[redacted]");
-                }
-                Some(Capture(Arc::new(Mutex::new(Captured {
-                    events: vec![json!({"event": "command", "line": line})],
-                    secrets,
-                }))))
-            });
-        ACTIVE.with(|active| active.replace(Some(capture.clone())));
-        Some((Scope, capture))
+        let recording = self.is_active();
+        let capture = recording.then_some(()).and_then(|()| {
+            let tokens = shell_words::split(line).ok()?;
+            if line.starts_with(' ')
+                || line.trim().is_empty()
+                || super::history_store::is_sensitive_line(line)
+                || tokens.iter().any(|token| token == "--show-secrets")
+                || tokens.first().is_some_and(|token| token == "recording")
+            {
+                return None;
+            }
+            let secrets: Vec<String> = config
+                .values()
+                .iter()
+                .filter(|(key, entry)| is_sensitive_key(key) || entry.value.is_secret())
+                .filter_map(|(_, entry)| match entry.value.reveal() {
+                    crate::config::ConfigValue::String(value) if !value.is_empty() => {
+                        Some(value.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut line = line.to_owned();
+            for secret in &secrets {
+                line = line.replace(secret, "[redacted]");
+            }
+            Some(Capture(Arc::new(Mutex::new(Captured {
+                events: vec![json!({"event": "command", "line": line})],
+                secrets,
+                closed: false,
+            }))))
+        });
+        let frame = match (&capture, recording) {
+            (Some(capture), _) => Frame::Recorded(capture.clone()),
+            (None, true) => Frame::Skipped,
+            (None, false) => Frame::Idle,
+        };
+        ACTIVE.with(|active| active.replace(Some(frame)));
+        Some((Scope(previous), capture))
     }
 
     pub(crate) fn finish(&self, capture: Option<Capture>) -> Option<String> {
         let mut state = self.0.lock().ok()?;
         if let Some(capture) = capture {
             let captured = capture.0.lock().ok()?;
-            if let Some(file) = &mut state.file {
-                let result = captured.events.iter().try_for_each(|event| {
-                    let mut event = event.clone();
-                    if event["event"] == "output" {
-                        replace_secrets(&mut event, &captured.secrets);
-                    }
-                    serde_json::to_writer(&mut *file, &event)?;
-                    file.write_all(b"\n")?;
-                    Ok::<_, std::io::Error>(())
-                });
-                if let Err(error) = result {
-                    state.file = None;
-                    state.path = None;
-                    state.error = Some(format!("Recording stopped after a write failure: {error}"));
-                }
+            if let Some(file) = &mut state.file
+                && !captured.closed
+                && let Err(error) = write_events(file, &captured)
+            {
+                state.file = None;
+                state.path = None;
+                state.error = Some(format!("Recording stopped after a write failure: {error}"));
             }
         }
         state.error.take()
     }
+}
+
+fn write_events(file: &mut File, captured: &Captured) -> std::io::Result<()> {
+    captured.events.iter().try_for_each(|event| {
+        let mut event = event.clone();
+        if event["event"] == "output" {
+            replace_secrets(&mut event, &captured.secrets);
+        }
+        serde_json::to_writer(&mut *file, &event)?;
+        file.write_all(b"\n")
+    })
 }
 
 impl Capture {
@@ -223,7 +269,9 @@ impl Capture {
     }
 
     pub(crate) fn http(&self, method: &str, url: &str, status: Option<u16>, elapsed_ms: u128) {
-        if let Ok(mut captured) = self.0.lock() {
+        if let Ok(mut captured) = self.0.lock()
+            && !captured.closed
+        {
             let mut url = crate::diagnostics::safe_url(url);
             for secret in &captured.secrets {
                 url = url.replace(secret, "[redacted]");
@@ -240,7 +288,9 @@ impl Capture {
         if text.is_empty() {
             return;
         }
-        if let Ok(mut captured) = self.0.lock() {
+        if let Ok(mut captured) = self.0.lock()
+            && !captured.closed
+        {
             let mut text = crate::ui::sanitize_human_text(text);
             // JSON output can contain nested credentials even when the terminal
             // deliberately displays them. Reuse the config key classification.

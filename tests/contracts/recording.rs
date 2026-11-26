@@ -157,3 +157,58 @@ fn recording_export_writes_private_text_and_markdown_transcripts() {
         );
     }
 }
+
+#[test]
+fn recording_started_or_stopped_inside_a_sourced_file_keeps_the_lines_it_covered() {
+    let home = make_temp_dir("osp-recording-sourced");
+    let recording = home.path().join("sourced.jsonl");
+    let start = home.path().join("start.osp");
+    std::fs::write(
+        &start,
+        format!(
+            "recording start '{}'\ntheme list --json | nord | P id\n",
+            recording.display()
+        ),
+    )
+    .unwrap();
+    let stop = home.path().join("stop.osp");
+    std::fs::write(
+        &stop,
+        "theme list --json | nord | P name\nrecording stop\ntheme list --json | nord | P id,name\n",
+    )
+    .unwrap();
+    osp_command(home.path())
+        .write_stdin(format!(
+            "source '{}'\nsource '{}'\nexit\n",
+            start.display(),
+            stop.display()
+        ))
+        .assert()
+        .success();
+    let events: Vec<Value> = std::fs::read_to_string(&recording)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let commands: Vec<_> = events
+        .iter()
+        .filter(|event| event["event"] == "command")
+        .map(|event| event["line"].clone())
+        .collect();
+    assert_eq!(
+        commands,
+        vec![
+            json!("theme list --json | nord | P id"),
+            json!(format!("source '{}'", stop.display())),
+        ]
+    );
+    let rendered: Vec<Value> = events
+        .iter()
+        .filter(|event| event["event"] == "output" && event["stream"] == "stdout")
+        .filter_map(|event| serde_json::from_str(event["text"].as_str().unwrap()).ok())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![json!([{"id":"nord"}]), json!([{"name":"Nord"}])]
+    );
+}

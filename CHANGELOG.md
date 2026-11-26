@@ -35,6 +35,8 @@ matching `docs/releases/vX.Y.Z.md` file before a tag can be published.
   `● REC`, and templates without it still show the marker. `recording start`
   without FILE records to a private file in the state directory; stop and exit
   say where it was saved. Alt+R toggles recording on an empty line.
+  `recording start` and `stop` inside a sourced file record the lines they
+  cover.
 - Export a recording with `recording export FILE --format text|md`: a screen
   transcript or Markdown with each command and its output, written to a new
   0600 file without re-running anything.
