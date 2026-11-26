@@ -51,7 +51,8 @@ pub(crate) const CMD_LIST: &str = "list";
 pub const EXIT_CODE_ERROR: i32 = 1;
 pub const EXIT_CODE_USAGE: i32 = 2;
 pub const EXIT_CODE_WAITING_APPROVAL: i32 = 3;
-pub(crate) const DEFAULT_REPL_PROMPT: &str = "╭─{user}@{domain} {indicator}\n╰─{profile}> ";
+pub(crate) const DEFAULT_REPL_PROMPT: &str =
+    "╭─{user}@{domain} {indicator}\n╰─{recording}{profile}> ";
 pub(crate) const CURRENT_TERMINAL_SENTINEL: &str = "__current__";
 
 #[derive(Debug, Clone)]

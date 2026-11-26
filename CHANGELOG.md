@@ -31,6 +31,10 @@ matching `docs/releases/vX.Y.Z.md` file before a tag can be published.
 - Save output with `| SAVE FILE`: the copy-safe rendering goes to a new 0600
   file, and an existing path is refused. Alt+S starts `| SAVE` with your home
   directory for the last result.
+- Show an active recording in the prompt: `{recording}` renders a red
+  `● REC`, and templates without it still show the marker. `recording start`
+  without FILE records to a private file in the state directory; stop and exit
+  say where it was saved. Alt+R toggles recording on an empty line.
 - Always render single MREG records as classic cards, including producer titles:
   colon labels, one field per line and counts only for multiple list items.
   Derive card width from scalar lines so lists cannot widen cards; hang

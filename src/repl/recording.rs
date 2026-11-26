@@ -75,17 +75,40 @@ impl Recording {
         Ok(message)
     }
 
-    pub(crate) fn stop(&self) -> Result<String> {
+    /// Stops the recording and returns where it was saved, or `None` when no
+    /// recording was active.
+    pub(crate) fn stop(&self) -> Result<Option<PathBuf>> {
         let mut state = self
             .0
             .lock()
             .map_err(|_| miette!("recording lock poisoned"))?;
         let Some(mut file) = state.file.take() else {
-            return Ok("Recording is not active.\n".into());
+            return Ok(None);
         };
-        state.path = None;
         file.flush().into_diagnostic()?;
-        Ok("Recording stopped.\n".into())
+        Ok(state.path.take())
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.0.lock().is_ok_and(|state| state.file.is_some())
+    }
+
+    /// Starts a recording at `file`, or at a new timestamped file in the
+    /// private recordings directory when no file is given.
+    pub(crate) fn start_at(&self, file: Option<PathBuf>) -> Result<String> {
+        let path = match file {
+            Some(file) => crate::normalize::expand_home(&file.to_string_lossy()).unwrap_or(file),
+            None => default_path()?,
+        };
+        self.start(path)
+    }
+
+    /// Stops the recording, saying where it went.
+    pub(crate) fn stop_message(&self) -> Result<String> {
+        Ok(match self.stop()? {
+            Some(path) => format!("Saved recording to {}.\n", path.display()),
+            None => "Recording is not active.\n".into(),
+        })
     }
 
     pub(crate) fn status(&self) -> Result<String> {
@@ -345,6 +368,27 @@ impl UiSink for RecordingSink<'_> {
     }
 }
 
+/// A new file in the private recordings directory, named by start time and
+/// process so two sessions started in the same second do not collide.
+fn default_path() -> Result<PathBuf> {
+    let dir = crate::config::default_state_root_dir()
+        .ok_or_else(|| miette!("No state directory; give recording start a FILE"))?
+        .join("recordings");
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).into_diagnostic()?;
+    Ok(dir.join(format!(
+        "{}-{}.jsonl",
+        chrono::Local::now().format("%Y-%m-%dT%H%M%S%.3f"),
+        std::process::id()
+    )))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, clap::Parser)]
 #[command(
     name = "recording",
@@ -357,10 +401,11 @@ pub(crate) struct RecordingCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq, clap::Subcommand)]
 pub(crate) enum RecordingAction {
-    /// Create a new recording file (0600); existing files are refused.
+    /// Start recording to FILE, or to a new file under the state directory's
+    /// recordings/ (0600); existing files are refused.
     Start {
         #[arg(value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
-        file: PathBuf,
+        file: Option<PathBuf>,
     },
     /// Stop recording.
     Stop,
@@ -371,9 +416,8 @@ pub(crate) enum RecordingAction {
 impl RecordingCommand {
     pub(crate) fn run(self, recording: &Recording) -> Result<String> {
         match self.command {
-            RecordingAction::Start { file } => recording
-                .start(crate::normalize::expand_home(&file.to_string_lossy()).unwrap_or(file)),
-            RecordingAction::Stop => recording.stop(),
+            RecordingAction::Start { file } => recording.start_at(file),
+            RecordingAction::Stop => recording.stop_message(),
             RecordingAction::Status => recording.status(),
         }
     }

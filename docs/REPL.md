@@ -338,6 +338,9 @@ cycle so the new state becomes visible immediately.
 Useful REPL config keys:
 
 - `repl.prompt`
+  - Placeholders: `{user}`, `{domain}`, `{profile}`, `{indicator}` and
+    `{recording}`. The default is
+    `╭─{user}@{domain} {indicator}\n╰─{recording}{profile}> `.
 - `repl.simple_prompt`
 - `repl.shell_indicator`
 - `repl.intro`
@@ -511,10 +514,22 @@ retains recovery commands in errors. No terminal text is scraped.
 
 ## Session recording
 
-`recording start FILE` creates a new private (0600) JSON Lines file.
-`recording stop` closes it; `recording status` shows the active file. Recording
-also stops when the REPL exits and survives configuration or theme reloads.
-Existing files are refused. Each submitted line produces a `command` event
+`recording start FILE` creates a new private (0600) JSON Lines file. Without
+FILE it creates one in the state directory's `recordings/` (0700), named by
+start time (to the millisecond) and process ID, and prints the path.
+`recording stop` closes it and says where it was saved; `recording status`
+shows the active file. Recording also stops when the REPL exits, with the same
+message, and survives configuration or theme reloads. Existing files are refused. Alt+R starts or
+stops a recording at the default path; it only works on an empty input line,
+because the prompt is rebuilt.
+
+While recording, `{recording}` in `repl.prompt` shows a red `● REC` (`[REC]`
+without Unicode). A template without `{recording}` still shows the marker at
+the start of its last line; the marker can be moved but not hidden. Recording
+is not a shell: commands keep their meaning, and leaving a shell such as `ldap`
+with `exit` does not stop it.
+
+Each submitted line produces a `command` event
 with `line`, `output` events with `stream` and plain `text`, and `http` events
 with `method`, sanitized `url`, `status` (null for transport failure), and
 `duration_ms`. HTTP events reuse command diagnostics, independent of `-v`.

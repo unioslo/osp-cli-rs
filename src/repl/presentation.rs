@@ -602,6 +602,7 @@ struct ReplPromptState {
     user: String,
     domain: String,
     indicator: String,
+    recording: bool,
 }
 
 impl ReplPromptState {
@@ -616,6 +617,7 @@ impl ReplPromptState {
                 .unwrap_or("local")
                 .to_string(),
             indicator: build_shell_indicator(view),
+            recording: view.recording,
         }
     }
 }
@@ -651,13 +653,22 @@ pub(crate) fn build_repl_prompt(view: ReplViewContext<'_>) -> ReplPrompt {
         resolved.color,
         theme,
     );
+    let recording_text = if prompt.recording {
+        let marker = if resolved.unicode { "● REC" } else { "[REC]" };
+        format!(
+            "{} ",
+            apply_style_with_theme(marker, StyleToken::Error, resolved.color, theme)
+        )
+    } else {
+        String::new()
+    };
 
     let prompt = if prompt.simple {
         let suffix = apply_style_with_theme("> ", StyleToken::PromptText, resolved.color, theme);
         if prompt.indicator.trim().is_empty() {
-            format!("{profile_text}{suffix}")
+            format!("{recording_text}{profile_text}{suffix}")
         } else {
-            format!("{profile_text} {indicator_text}{suffix}")
+            format!("{recording_text}{profile_text} {indicator_text}{suffix}")
         }
     } else {
         let template = decode_repl_prompt_template(
@@ -676,6 +687,7 @@ pub(crate) fn build_repl_prompt(view: ReplViewContext<'_>) -> ReplPrompt {
             &domain_text,
             &profile_text,
             &indicator_text,
+            &recording_text,
             PromptTemplateStyleContext {
                 color: resolved.color,
                 theme,
@@ -892,6 +904,7 @@ pub(crate) fn render_prompt_template(
     domain: &str,
     profile: &str,
     indicator: &str,
+    recording: &str,
 ) -> String {
     render_prompt_template_styled(
         &decode_repl_prompt_template(template),
@@ -899,6 +912,7 @@ pub(crate) fn render_prompt_template(
         domain,
         profile,
         indicator,
+        recording,
         PromptTemplateStyleContext {
             color: false,
             theme: &crate::ui::theme::resolve_theme(crate::ui::theme::DEFAULT_THEME_NAME),
@@ -912,6 +926,7 @@ fn render_prompt_template_styled(
     domain: &str,
     profile: &str,
     indicator: &str,
+    recording: &str,
     style: PromptTemplateStyleContext<'_>,
 ) -> String {
     let mut out = String::new();
@@ -932,7 +947,7 @@ fn render_prompt_template_styled(
         }
         let tail = &template[open..];
         if let Some((replacement, consumed)) =
-            prompt_placeholder_replacement(tail, user, domain, profile, indicator)
+            prompt_placeholder_replacement(tail, user, domain, profile, indicator, recording)
         {
             out.push_str(replacement);
             cursor = open + consumed;
@@ -947,6 +962,12 @@ fn render_prompt_template_styled(
             out.push_str(&style_literal(" "));
         }
         out.push_str(indicator);
+    }
+    // The recording marker must stay visible, so a template without the
+    // placeholder still gets it, at the start of the line the user types on.
+    if !template.contains("{recording}") && !recording.is_empty() {
+        let line_start = out.rfind('\n').map_or(0, |at| at + 1);
+        out.insert_str(line_start, recording);
     }
 
     out
@@ -967,6 +988,7 @@ fn prompt_placeholder_replacement<'a>(
     domain: &'a str,
     profile: &'a str,
     indicator: &'a str,
+    recording: &'a str,
 ) -> Option<(&'a str, usize)> {
     if tail.starts_with("{user}") {
         return Some((user, "{user}".len()));
@@ -982,6 +1004,9 @@ fn prompt_placeholder_replacement<'a>(
     }
     if tail.starts_with("{indicator}") {
         return Some((indicator, "{indicator}".len()));
+    }
+    if tail.starts_with("{recording}") {
+        return Some((recording, "{recording}".len()));
     }
     None
 }

@@ -99,12 +99,24 @@ pub(super) fn execute_repl_builtin(
         },
         ReplBuiltin::Recording(command) => {
             use clap::CommandFactory;
-            Ok(ReplResult::Print(match command {
-                Some(command) => command.run(&state.session.recording)?,
-                None => crate::repl::recording::RecordingCommand::command()
-                    .render_long_help()
-                    .to_string(),
-            }))
+            let Some(command) = command else {
+                return Ok(ReplResult::Print(
+                    crate::repl::recording::RecordingCommand::command()
+                        .render_long_help()
+                        .to_string(),
+                ));
+            };
+            let was_active = state.session.recording.is_active();
+            let output = command.run(&state.session.recording)?;
+            // The prompt marker is static text, so a change rebuilds the surface.
+            Ok(if state.session.recording.is_active() == was_active {
+                ReplResult::Print(output)
+            } else {
+                ReplResult::Restart {
+                    output,
+                    reload: crate::repl::ReplReloadKind::Completion,
+                }
+            })
         }
         ReplBuiltin::HelpAll => {
             let parsed =
@@ -316,7 +328,7 @@ fn execute_each_command(
             .map(str::to_string)
             .unwrap_or_else(|| value.to_string());
         let line = template.replace("{}", &shell_words::quote(&text));
-        match execute_source_line(state, history, &line, "each", sink) {
+        match execute_source_line(state, history, &line, "each", false, sink) {
             Ok(None) => ok += 1,
             Ok(Some(stop)) => {
                 ok += 1;
@@ -387,7 +399,30 @@ fn execute_source_command(
     if command.help {
         return Ok(ReplResult::Print(source_help()));
     }
+    let was_recording = state.session.recording.is_active();
+    let result = run_source_files(state, history, command, sink);
+    if state.session.recording.is_active() == was_recording {
+        return result;
+    }
+    // Sourced `recording` lines defer the prompt rebuild to the end of the
+    // batch; the marker must appear even when a later line fails.
+    match result {
+        Ok(ReplResult::Continue) => {}
+        Ok(other) => return Ok(other),
+        Err(err) => sink.write_stderr(&format!("{err:?}\n")),
+    }
+    Ok(ReplResult::Restart {
+        output: String::new(),
+        reload: crate::repl::ReplReloadKind::Completion,
+    })
+}
 
+fn run_source_files(
+    state: &mut crate::app::AppState,
+    history: &SharedHistory,
+    command: SourceCommand,
+    sink: &mut dyn UiSink,
+) -> Result<ReplResult> {
     for path in command.paths {
         let contents = match std::fs::read_to_string(&path) {
             Ok(contents) => contents,
@@ -406,7 +441,7 @@ fn execute_source_command(
                 continue;
             }
             let location = format!("{}:{}", path.display(), index + 1);
-            match execute_source_line(state, history, line, &location, sink) {
+            match execute_source_line(state, history, line, &location, true, sink) {
                 Ok(None) => {}
                 Ok(Some(stop)) => return Ok(stop),
                 Err(err) if command.ignore_errors => {
@@ -422,11 +457,14 @@ fn execute_source_command(
 }
 
 /// Runs one sourced line, returning the result that stops the batch, if any.
+/// With `defer_recording`, a `recording` line's prompt rebuild is left to the
+/// caller so the batch continues.
 fn execute_source_line(
     state: &mut crate::app::AppState,
     history: &SharedHistory,
     line: &str,
     location: &str,
+    defer_recording: bool,
     sink: &mut dyn UiSink,
 ) -> Result<Option<ReplResult>> {
     if shell_words::split(line)
@@ -445,6 +483,12 @@ fn execute_source_line(
     match executed.result {
         ReplResult::Continue => {}
         ReplResult::Print(rendered) => sink.write_stdout(&rendered),
+        // Recording only rebuilds the prompt marker; the batch goes on.
+        ReplResult::Restart { output, .. }
+            if defer_recording && line.split_whitespace().next() == Some("recording") =>
+        {
+            sink.write_stdout(&output);
+        }
         ReplResult::Restart { output, reload } => {
             sink.write_stdout(&output);
             sink.write_stderr(&format!(

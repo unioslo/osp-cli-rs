@@ -443,6 +443,11 @@ where
             let draft = editor.current_buffer_contents().to_string();
             let cursor = editor.current_insertion_point();
             let id = line.trim_start_matches("\0osp-action:");
+            // Toggling recording rebuilds the editor, which would drop a draft.
+            if id == "recording.toggle" && !draft.is_empty() {
+                StdIoUiSink.write_stderr("Clear the input line to toggle recording.\n");
+                return Ok(None);
+            }
             let edited = id == "hint.insert:edited";
             let id = if edited { "hint.insert" } else { id };
             let event = if id == "hint.insert" {

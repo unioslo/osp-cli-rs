@@ -42,7 +42,10 @@ esac
         .get_output()
         .clone();
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("Recording stopped."), "{stdout}");
+    assert!(
+        stdout.contains(&format!("Saved recording to {}.", recording.display())),
+        "{stdout}"
+    );
     assert!(stdout.contains("Recording is not active."), "{stdout}");
     assert_eq!(
         std::fs::metadata(&recording).unwrap().permissions().mode() & 0o777,
@@ -77,4 +80,41 @@ esac
     );
     assert!(!transcript.contains("response-secret"), "{transcript}");
     assert!(!transcript.contains("config-secret"), "{transcript}");
+}
+
+#[test]
+fn recording_without_a_file_goes_to_private_state_and_exit_says_where() {
+    let home = make_temp_dir("osp-recording-default");
+    let output = osp_command(home.path())
+        .write_stdin("recording start\ntheme list | P id | L 1\nexit\n")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let dir = home.path().join(".local/state/osp/recordings");
+    let files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let [file] = files.as_slice() else {
+        panic!("one recording expected: {files:?}");
+    };
+    assert_eq!(
+        std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        stdout.contains(&format!("Saved recording to {}.", file.display())),
+        "{stdout}"
+    );
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap()
+            .contains("theme list | P id | L 1")
+    );
 }

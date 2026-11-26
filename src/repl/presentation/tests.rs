@@ -528,12 +528,30 @@ fn theme_display_name_and_prompt_template_formatting_unit() {
     ] {
         let rendered = match template {
             "╭─{user}@{domain} {indicator}\n╰─{profile}> " => {
-                render_prompt_template(template, "oistes", "uio.no", "uio", "[orch]")
+                render_prompt_template(template, "oistes", "uio.no", "uio", "[orch]", "")
             }
-            "{profile}>" => render_prompt_template(template, "oistes", "uio.no", "tsd", "[shell]"),
-            _ => render_prompt_template(template, "u", "d", "prod", "[ldap]"),
+            "{profile}>" => {
+                render_prompt_template(template, "oistes", "uio.no", "tsd", "[shell]", "")
+            }
+            _ => render_prompt_template(template, "u", "d", "prod", "[ldap]", ""),
         };
         assert_eq!(rendered, expected, "template={template}");
+    }
+}
+
+#[test]
+fn recording_marker_follows_its_placeholder_or_leads_the_input_line_unit() {
+    for (template, recording, expected) in [
+        ("a\n{recording}{profile}> ", "● REC ", "a\n● REC p> "),
+        ("a\n{profile}> ", "● REC ", "a\n● REC p> "),
+        ("{profile}> ", "[REC] ", "[REC] p> "),
+        ("a\n{recording}{profile}> ", "", "a\np> "),
+    ] {
+        assert_eq!(
+            render_prompt_template(template, "u", "d", "p", "", recording),
+            expected,
+            "template={template}"
+        );
     }
 }
 

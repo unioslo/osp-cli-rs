@@ -31,6 +31,7 @@ pub(crate) struct ReplViewContext<'a> {
     pub(crate) scope: &'a ReplScopeStack,
     pub(crate) native_context: &'a NativeSessionContext,
     pub(crate) history_enabled: bool,
+    pub(crate) recording: bool,
     pub(crate) actions: &'a [crate::repl::ReplAction],
     pub(crate) intro_decoration: Option<&'a crate::app::IntroDecoration>,
 }
@@ -46,6 +47,7 @@ impl<'a> ReplViewContext<'a> {
             scope: &session.scope,
             native_context: &session.native_context,
             history_enabled: session.history_enabled,
+            recording: session.recording.is_active(),
             actions: &[],
             intro_decoration: runtime.definition.intro_decoration.as_deref(),
         }
@@ -57,7 +59,11 @@ impl<'a> ReplViewContext<'a> {
 pub(crate) fn run_plugin_repl(state: &mut AppState) -> Result<i32> {
     let recording = state.session.recording.clone();
     let result = run_plugin_repl_inner(state);
-    recording.stop()?;
+    if let Some(path) = recording.stop()? {
+        use crate::app::sink::UiSink;
+        crate::app::sink::StdIoUiSink
+            .write_stdout(&format!("Saved recording to {}.\n", path.display()));
+    }
     result
 }
 
@@ -189,6 +195,22 @@ fn run_repl_cycle(
                     ))
                 } else {
                     crate::repl::ReplResult::Print("No saved result to save.\n".into())
+                });
+            }
+            // The prompt marker is part of the static left prompt, so toggling
+            // rebuilds the editor surface (no config reload).
+            crate::repl::ReplEvent::Action("recording.toggle") => {
+                let recording = &state.session.recording;
+                let output = if recording.is_active() {
+                    recording.stop_message()
+                } else {
+                    recording.start_at(None)
+                }
+                .map_err(|err| anyhow::anyhow!("{err}"))?;
+                // A key press leaves the cursor on the prompt line.
+                return Ok(crate::repl::ReplResult::Restart {
+                    output: format!("\n{output}"),
+                    reload: crate::repl::ReplReloadKind::Completion,
                 });
             }
             crate::repl::ReplEvent::Action(
