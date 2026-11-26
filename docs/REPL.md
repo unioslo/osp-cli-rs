@@ -538,6 +538,15 @@ sensitive command arguments, and explicit secret-display commands are omitted,
 including their output and HTTP events. Password prompt input is never captured;
 known config secrets and sensitive output fields are redacted.
 
+`recording export FILE [--to OUT] [--format text|md]` turns a recording into
+something to read or share. `text` (the default) is a screen transcript: each
+command after `> `, followed by the output recorded for it, including stderr
+and progress lines. `md` gives each command as inline code with its output in
+a fenced block. Without `--to`, the export goes next to FILE with a `.txt` or
+`.md` extension. It is a new 0600 file, an existing path is refused, and it
+holds only what the recording holds: commands are never run again, and
+skipped or redacted content stays out.
+
 Replay uses ordinary command files, not recording files. Extract commands with
 `jq -r 'select(.event == "command") | .line' session.jsonl > commands.osp`,
 then run `source commands.osp`. Review the commands before sourcing a recording.

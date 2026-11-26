@@ -118,3 +118,42 @@ fn recording_without_a_file_goes_to_private_state_and_exit_says_where() {
             .contains("theme list | P id | L 1")
     );
 }
+
+#[test]
+fn recording_export_writes_private_text_and_markdown_transcripts() {
+    let home = make_temp_dir("osp-recording-export");
+    let recording = home.path().join("session.jsonl");
+    let input = format!(
+        "recording start '{file}'\ntheme list | P id | L 1\nrecording stop\nrecording export '{file}'\nrecording export '{file}' --format md\nrecording export '{file}'\nexit\n",
+        file = recording.display()
+    );
+    let output = osp_command(home.path())
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let text = recording.with_extension("txt");
+    let markdown = recording.with_extension("md");
+    assert!(
+        stdout.contains(&format!("Exported 1 command to {}.", text.display())),
+        "{stdout}"
+    );
+    assert!(stderr.contains("exists; choose another name"), "{stderr}");
+    assert_eq!(
+        std::fs::read_to_string(&text).unwrap(),
+        "> theme list | P id | L 1\nid: catppuccin\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&markdown).unwrap(),
+        "`theme list | P id | L 1`\n\n```\nid: catppuccin\n```\n"
+    );
+    for file in [&text, &markdown] {
+        assert_eq!(
+            std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

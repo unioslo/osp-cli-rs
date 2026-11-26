@@ -389,6 +389,92 @@ fn default_path() -> Result<PathBuf> {
     )))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum ExportFormat {
+    Text,
+    Md,
+}
+
+/// Reads a recording and writes its commands with the output recorded for
+/// each. The recording already holds sanitised, redacted screen text, so the
+/// export adds nothing the recorder skipped.
+fn export(file: &std::path::Path, to: Option<PathBuf>, format: ExportFormat) -> Result<String> {
+    let home = |path: &std::path::Path| {
+        crate::normalize::expand_home(&path.to_string_lossy()).unwrap_or(path.to_path_buf())
+    };
+    let file = home(file);
+    let source = std::fs::read_to_string(&file)
+        .map_err(|err| miette!("Cannot read {}: {err}", file.display()))?;
+    let mut commands: Vec<(String, String)> = Vec::new();
+    for (number, line) in source.lines().enumerate() {
+        let event: Value = serde_json::from_str(line).map_err(|err| {
+            miette!(
+                "{} line {} is not a recording event: {err}",
+                file.display(),
+                number + 1
+            )
+        })?;
+        match event["event"].as_str() {
+            Some("command") => commands.push((
+                event["line"].as_str().unwrap_or_default().to_string(),
+                String::new(),
+            )),
+            Some("output") => {
+                if let Some((_, output)) = commands.last_mut() {
+                    output.push_str(event["text"].as_str().unwrap_or_default());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut text = String::new();
+    for (command, output) in &commands {
+        match format {
+            ExportFormat::Text => {
+                text.push_str(&format!("> {command}\n{output}"));
+                if !output.is_empty() && !output.ends_with('\n') {
+                    text.push('\n');
+                }
+            }
+            ExportFormat::Md => {
+                // A code span needs a delimiter longer than any backtick run
+                // inside it, and padding when the command touches a backtick.
+                let tick = "`".repeat(longest_backtick_run(command) + 1);
+                let pad = if command.starts_with('`') || command.ends_with('`') {
+                    " "
+                } else {
+                    ""
+                };
+                text.push_str(&format!("{tick}{pad}{command}{pad}{tick}\n\n"));
+                if !output.trim().is_empty() {
+                    let fence = "`".repeat(longest_backtick_run(output).max(2) + 1);
+                    text.push_str(&format!("{fence}\n{}\n{fence}\n\n", output.trim_end()));
+                }
+            }
+        }
+    }
+    if format == ExportFormat::Md {
+        text.truncate(text.trim_end().len());
+    }
+    let to = to.map(|to| home(&to)).unwrap_or_else(|| {
+        file.with_extension(match format {
+            ExportFormat::Text => "txt",
+            ExportFormat::Md => "md",
+        })
+    });
+    crate::app::sink::write_new_private_file(&to, &text)?;
+    Ok(format!(
+        "Exported {} command{} to {}.\n",
+        commands.len(),
+        if commands.len() == 1 { "" } else { "s" },
+        to.display()
+    ))
+}
+
+fn longest_backtick_run(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, clap::Parser)]
 #[command(
     name = "recording",
@@ -409,6 +495,18 @@ pub(crate) enum RecordingAction {
     },
     /// Stop recording.
     Stop,
+    /// Write a recording as a readable transcript; never re-runs commands.
+    Export {
+        /// Recording file to read.
+        #[arg(value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+        file: PathBuf,
+        /// New file to write; defaults to FILE with a .txt or .md extension.
+        #[arg(long, value_name = "OUT", value_hint = clap::ValueHint::FilePath)]
+        to: Option<PathBuf>,
+        /// text: the screen as recorded; md: each command with its output.
+        #[arg(long, value_enum, default_value = "text")]
+        format: ExportFormat,
+    },
     /// Show the current recording file.
     Status,
 }
@@ -418,6 +516,7 @@ impl RecordingCommand {
         match self.command {
             RecordingAction::Start { file } => recording.start_at(file),
             RecordingAction::Stop => recording.stop_message(),
+            RecordingAction::Export { file, to, format } => export(&file, to, format),
             RecordingAction::Status => recording.status(),
         }
     }
