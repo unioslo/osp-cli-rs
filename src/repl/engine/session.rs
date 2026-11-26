@@ -458,14 +458,14 @@ where
                     print!("{output}");
                     None
                 }
-                Ok(ReplResult::ReplaceInput(command)) if id == "hint.insert" => {
+                Ok(ReplResult::ReplaceInput(command)) => {
                     editor.run_edit_commands(&[
                         EditCommand::Clear,
                         EditCommand::InsertString(command),
                     ]);
                     return Ok(None);
                 }
-                Ok(ReplResult::Continue | ReplResult::ReplaceInput(_)) => None,
+                Ok(ReplResult::Continue) => None,
                 Ok(result) => Some(result),
                 Err(error) => {
                     StdIoUiSink.write_stderr(&format!("{error}\n"));

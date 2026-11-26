@@ -187,6 +187,7 @@ pub(crate) fn resolved_product_actions(
         ("output.page", "Page last output", 'l'),
         ("output.editor", "View last output in editor", 'e'),
         ("output.copy", "Copy last output", 'y'),
+        ("output.save", "Save last output", 's'),
     ] {
         let mut action = crate::repl::ReplAction::resolve(id, label, 2, runtime.config.resolved())
             .map_err(|e| miette::miette!("{e:#}"))?;

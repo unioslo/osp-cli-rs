@@ -76,3 +76,9 @@ mod cli_invocation;
 #[cfg_attr(coverage_nightly, coverage(off))]
 #[path = "contracts/recording.rs"]
 mod recording;
+
+#[cfg(unix)]
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+#[path = "contracts/save_output.rs"]
+mod save_output;

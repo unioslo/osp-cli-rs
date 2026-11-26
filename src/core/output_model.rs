@@ -304,6 +304,9 @@ pub struct OutputMeta {
     pub wants_page: bool,
     /// Open rendered output in an editor before any copy sink.
     pub wants_editor: bool,
+    /// Write the copy-safe rendering to this new file (`SAVE FILE`), as typed;
+    /// the host expands `~`.
+    pub save_to: Option<std::path::PathBuf>,
     /// Whether the payload represents grouped data, including collections inside
     /// a semantic document. Pipeline continuations preserve this identity;
     /// service field names alone must never set it.

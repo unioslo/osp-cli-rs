@@ -31,6 +31,7 @@ pub(crate) enum CompiledStage {
     Copy,
     Page,
     Editor,
+    Save(std::path::PathBuf),
     Unroll(unroll::UnrollPlan),
     Clean,
     Question(quick::QuickPlan),
@@ -107,6 +108,14 @@ impl CompiledStage {
                         _ => Self::Copy,
                     })
                 }
+                "SAVE" => {
+                    let words = shell_words::split(&stage.spec)
+                        .map_err(|err| anyhow!("SAVE path: {err}"))?;
+                    let [path] = words.as_slice() else {
+                        return Err(anyhow!("SAVE takes one file path"));
+                    };
+                    Ok(Self::Save(path.into()))
+                }
                 "U" => Ok(Self::Unroll(unroll::compile(&stage.spec)?)),
                 "?" => {
                     let trimmed = stage.spec.trim();
@@ -140,7 +149,7 @@ impl CompiledStage {
     }
 
     pub(crate) fn is_sink(&self) -> bool {
-        matches!(self, Self::Copy | Self::Page | Self::Editor)
+        matches!(self, Self::Copy | Self::Page | Self::Editor | Self::Save(_))
     }
 
     pub(crate) fn behavior(&self) -> StageBehavior {
@@ -150,6 +159,7 @@ impl CompiledStage {
             | Self::Copy
             | Self::Page
             | Self::Editor
+            | Self::Save(_)
             | Self::Question(_)
             | Self::ValueQuick(_)
             | Self::KeyQuick(_) => StageBehavior {

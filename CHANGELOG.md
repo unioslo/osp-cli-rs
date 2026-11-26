@@ -28,6 +28,9 @@ matching `docs/releases/vX.Y.Z.md` file before a tag can be published.
 
 ### Changes
 
+- Save output with `| SAVE FILE`: the copy-safe rendering goes to a new 0600
+  file, and an existing path is refused. Alt+S starts `| SAVE` with your home
+  directory for the last result.
 - Always render single MREG records as classic cards, including producer titles:
   colon labels, one field per line and counts only for multiple list items.
   Derive card width from scalar lines so lists cannot widen cards; hang

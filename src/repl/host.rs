@@ -174,6 +174,23 @@ fn run_repl_cycle(
                     "next"
                 }
             }
+            // Saving goes through `| SAVE`, which pipes the saved answer, so the
+            // user edits the path with normal completion and history. The home
+            // directory is spelled out so the line shows where the file goes.
+            crate::repl::ReplEvent::Action("output.save") => {
+                // `| SAVE` replays the last successful result, not builtin text.
+                return Ok(if state.session.last_success().is_some() {
+                    let home = crate::config::default_home_dir()
+                        .map(|home| format!("{}/", home.display()))
+                        .unwrap_or_else(|| "~/".into());
+                    crate::repl::ReplResult::ReplaceInput(format!(
+                        "| SAVE {}",
+                        shell_words::quote(&home)
+                    ))
+                } else {
+                    crate::repl::ReplResult::Print("No saved result to save.\n".into())
+                });
+            }
             crate::repl::ReplEvent::Action(
                 id @ ("output.page" | "output.editor" | "output.copy"),
             ) => {

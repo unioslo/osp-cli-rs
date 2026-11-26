@@ -470,8 +470,13 @@ impl AppSession {
                 .iter()
                 .filter(|stage| {
                     !matches!(
-                        stage.trim().to_ascii_uppercase().as_str(),
-                        "Y" | "LESS" | "EDITOR"
+                        stage
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or_default()
+                            .to_ascii_uppercase()
+                            .as_str(),
+                        "Y" | "LESS" | "EDITOR" | "SAVE"
                     )
                 })
                 .cloned()

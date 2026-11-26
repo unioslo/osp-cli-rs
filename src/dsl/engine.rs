@@ -91,7 +91,10 @@ pub fn apply_output_pipeline(output: OutputResult, stages: &[String]) -> Result<
             if stage.is_sink() {
                 sinks = true;
             } else {
-                anyhow::ensure!(!sinks, "LESS, EDITOR and Y must follow all data verbs");
+                anyhow::ensure!(
+                    !sinks,
+                    "LESS, EDITOR, SAVE and Y must follow all data verbs"
+                );
             }
         }
         output = run_compiled(output, &compiled)?;
@@ -296,6 +299,10 @@ pub(crate) fn run_compiled(
         output.meta.wants_copy |= matches!(stage, CompiledStage::Copy);
         output.meta.wants_page |= matches!(stage, CompiledStage::Page);
         output.meta.wants_editor |= matches!(stage, CompiledStage::Editor);
+        if let CompiledStage::Save(path) = stage {
+            anyhow::ensure!(output.meta.save_to.is_none(), "Use SAVE once per command");
+            output.meta.save_to = Some(path.clone());
+        }
         let narrows = stage.quick_plan().is_some_and(|plan| {
             rows.partitions
                 .iter()
@@ -383,7 +390,10 @@ fn apply_document_stage(
             .collect()),
         CompiledStage::Sort(plan) => sort::apply_rows(rows, plan, |(row, _)| row),
         CompiledStage::Limit(spec) => Ok(limit::apply_with_spec(rows, *spec)),
-        CompiledStage::Copy | CompiledStage::Page | CompiledStage::Editor => Ok(rows),
+        CompiledStage::Copy
+        | CompiledStage::Page
+        | CompiledStage::Editor
+        | CompiledStage::Save(_) => Ok(rows),
         _ => Ok(apply_stage(
             RowSet::rows(rows.into_iter().map(|(row, _)| row).collect()),
             stage,
@@ -411,7 +421,10 @@ pub(crate) fn apply_stage(items: RowSet, stage: &CompiledStage) -> Result<RowSet
         CompiledStage::Aggregate(plan) => aggregate::apply_set(items, plan),
         CompiledStage::Collapse => collapse::apply_set(items),
         CompiledStage::CountMacro => aggregate::count_set(items),
-        CompiledStage::Copy | CompiledStage::Page | CompiledStage::Editor => Ok(items),
+        CompiledStage::Copy
+        | CompiledStage::Page
+        | CompiledStage::Editor
+        | CompiledStage::Save(_) => Ok(items),
         CompiledStage::Clean => items.map_rows(|rows| Ok(question::clean_rows(rows))),
         CompiledStage::Jq(expr) => jq::apply_set(items, expr),
         CompiledStage::Quick(_)

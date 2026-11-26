@@ -56,6 +56,11 @@ const VERBS: &[VerbInfo] = &[
         help: "Y. Copy rendered output, or the text left after EDITOR closes. Sinks must follow data verbs and may be in any order. Example: P id | EDITOR | Y.",
     },
     VerbInfo {
+        verb: "SAVE",
+        summary: "Save output to a file",
+        help: "SAVE FILE. Write rendered output, without colors and in the current format, to a new file (mode 0600); an existing file is refused. ~ is your home. Output still prints. Saves what you see, secrets included. Example: F status=running | SAVE ~/running.txt.",
+    },
+    VerbInfo {
         verb: "LESS",
         summary: "Page output",
         help: "LESS. Page rendered output even when short, using $PAGER or less. Without a terminal, print normally. Example: P id | LESS | Y.",

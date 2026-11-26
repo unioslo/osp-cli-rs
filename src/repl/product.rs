@@ -52,6 +52,9 @@ pub struct ReplAction {
     pub key: Option<ReplActionKey>,
 }
 
+/// Alt letters an action may bind; each replaces any reedline default.
+const ALT_KEYS: [char; 5] = ['l', 'e', 'y', 's', 'r'];
+
 impl ReplAction {
     /// Resolves a supported editor key from config, or uses `default_key`.
     ///
@@ -67,15 +70,15 @@ impl ReplAction {
         let key = match key.map(|key| key.trim().to_ascii_lowercase()) {
             Some(key) if key == "none" => None,
             Some(key) if key == "alt+enter" => Some(ReplActionKey::AltEnter),
-            Some(key) if key == "alt+l" => Some(ReplActionKey::Alt('l')),
-            Some(key) if key == "alt+e" => Some(ReplActionKey::Alt('e')),
-            Some(key) if key == "alt+y" => Some(ReplActionKey::Alt('y')),
+            Some(key) if ALT_KEYS.iter().any(|alt| key == format!("alt+{alt}")) => {
+                Some(ReplActionKey::Alt(key.chars().last().unwrap_or_default()))
+            }
             Some(key) => Some(ReplActionKey::Function(
                 key.strip_prefix('f')
                     .and_then(|key| key.parse::<u8>().ok())
                     .filter(|key| (2..=12).contains(key))
                     .ok_or_else(|| {
-                        anyhow::anyhow!("repl.bindings.{id}: use F2..F12, Alt+Enter, Alt+L, Alt+E, Alt+Y or none")
+                        anyhow::anyhow!("repl.bindings.{id}: use F2..F12, Alt+Enter, Alt+L, Alt+E, Alt+Y, Alt+S, Alt+R or none")
                     })?,
             )),
             None => Some(ReplActionKey::Function(default_key)),
@@ -84,7 +87,7 @@ impl ReplAction {
             key.is_none_or(|key| match key {
                 ReplActionKey::Function(key) => (2..=12).contains(&key),
                 ReplActionKey::AltEnter => true,
-                ReplActionKey::Alt(key) => matches!(key, 'l' | 'e' | 'y'),
+                ReplActionKey::Alt(key) => ALT_KEYS.contains(&key),
             }),
             "unsupported action key"
         );

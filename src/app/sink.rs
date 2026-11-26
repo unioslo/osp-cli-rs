@@ -525,6 +525,32 @@ pub(crate) fn plain_output(text: &str) -> String {
         .join("\t")
 }
 
+/// Writes `text` to a new file only the user can read. An existing path,
+/// including a symlink, is refused rather than replaced.
+pub(crate) fn write_new_private_file(path: &std::path::Path, text: &str) -> miette::Result<()> {
+    use miette::{IntoDiagnostic, miette};
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(miette!("{} exists; choose another name", path.display()));
+        }
+        Err(err) => return Err(miette!("Cannot create {}: {err}", path.display())),
+    };
+    let text = plain_output(text);
+    file.write_all(text.as_bytes()).into_diagnostic()?;
+    if !text.ends_with('\n') {
+        file.write_all(b"\n").into_diagnostic()?;
+    }
+    file.flush().into_diagnostic()
+}
+
 /// Opens a private temporary document and waits; only pipeline editors return edits.
 pub(crate) fn edit_output(
     text: &str,

@@ -94,6 +94,7 @@ distinct addresses.
 | `Y` | Copy output (after editing when combined with EDITOR) | `P id \| Y` |
 | `LESS` | Page rendered output, even when short | `P id \| LESS` |
 | `EDITOR` | Open rendered output in an editor | `P id \| EDITOR \| Y` |
+| `SAVE` | `SAVE FILE`; write rendered output to a new private file | `P id \| SAVE ~/ids.txt` |
 | `H` | `H [verb]`; show syntax and examples | `H S` |
 | `V` | Value-only quick search | `V running` |
 | `K` | Key-only quick search | `K requester` |
@@ -105,14 +106,20 @@ distinct addresses.
 
 `--value` and `VALUE`/`VAL` render one entry per line; JSON remains an array.
 
-`LESS`, `EDITOR` and `Y` must follow all data verbs. They may appear in any
-order. `LESS` uses `$PAGER` or `less -R`, overriding the automatic length check
+`LESS`, `EDITOR`, `SAVE` and `Y` must follow all data verbs. They may appear in
+any order. `LESS` uses `$PAGER` or `less -R`, overriding the automatic length check
 and `ui.pager=never`; without a terminal it prints normally. `EDITOR` requires
 an interactive terminal and uses `$VISUAL`, then `$EDITOR`, then `vi`. The host
 waits for it to close and deletes the private temporary file (`.json` for JSON,
 `.txt` for other supported formats), including on failure. `Y` copies the text
 left in the editor, regardless of sink order. Paging shows the rendered command
-output; editor changes only feed copying.
+output; editor changes only feed copying and saving.
+
+`SAVE FILE` writes what `Y` would copy (no colour, the current output format)
+to a new file with mode 0600, and the output still prints. `~` is your home.
+An existing path, including a symlink, is refused; choose another name. Use
+`SAVE` once per command. It saves what you see, secrets included, as shell
+redirection would; `recording` redacts, `SAVE` does not.
 
 The existing `VAL` spelling remains supported. No new verb synonyms are added.
 Verbs are case-insensitive. An unknown single-letter verb is an error;

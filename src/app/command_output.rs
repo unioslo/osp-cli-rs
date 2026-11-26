@@ -730,6 +730,45 @@ pub(crate) fn emit_messages_for_ui(
     }
 }
 
+/// `SAVE FILE` writes what `Y` would copy to a new 0600 file. `create_new`
+/// refuses any existing path, symlinks included, so a save never replaces or
+/// widens the permissions of a file the user already has.
+fn maybe_save_output(
+    config: &ResolvedConfig,
+    ui: &UiState,
+    result: &CommandOutput,
+    edited: Option<&str>,
+    sink: &mut dyn UiSink,
+) -> Result<()> {
+    let CommandBody::Output(output) = &result.body else {
+        return Ok(());
+    };
+    let Some(path) = &output.meta.save_to else {
+        return Ok(());
+    };
+    let text = match edited {
+        Some(text) => text.to_string(),
+        None => result.render_for_target(config, &ui.render_settings, RenderTarget::Clipboard),
+    };
+    let path = crate::normalize::expand_home(&path.to_string_lossy()).unwrap_or(path.clone());
+    crate::app::sink::write_new_private_file(&path, &text)?;
+    if result.output_format(&ui.render_settings) == OutputFormat::Json {
+        return Ok(());
+    }
+    let mut messages = MessageBuffer::default();
+    let (count, noun) = match &output.items {
+        OutputItems::Rows(rows) => (rows.len(), "row"),
+        OutputItems::Groups(groups) => (groups.len(), "group"),
+    };
+    messages.success(format!(
+        "Saved {count} {noun}{} to {}.",
+        if count == 1 { "" } else { "s" },
+        path.display()
+    ));
+    emit_messages_for_ui(config, ui, &messages, ui.verbosity, sink);
+    Ok(())
+}
+
 fn maybe_copy_output(
     config: &ResolvedConfig,
     ui: &UiState,
@@ -875,6 +914,7 @@ fn apply_output_sinks(
         })
         .transpose()?;
     maybe_copy_output(config, ui, result, edited.as_deref(), sink);
+    maybe_save_output(config, ui, result, edited.as_deref(), sink)?;
     // Editor changes only feed Y; paging renders the original structured result.
     let pager = if output.is_some_and(|output| output.meta.wants_page)
         && ui.render_settings.runtime.stdout_is_tty

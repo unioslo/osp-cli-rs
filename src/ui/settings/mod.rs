@@ -1178,6 +1178,7 @@ mod tests {
                 wants_copy: false,
                 wants_page: false,
                 wants_editor: false,
+                save_to: None,
                 grouped: true,
                 document_rows: false,
                 document_row_roles: Vec::new(),

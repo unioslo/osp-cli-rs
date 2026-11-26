@@ -424,10 +424,13 @@ osp --format json --render-mode plain plugins list
 Products choose named actions and bindings; basic and JSON sessions omit product
 shortcuts. See [EMBEDDING.md](EMBEDDING.md#repl-product-hooks) for the host API.
 
-The `last` result cache retains data stages, without repeating output sinks.
+The `last` result cache retains data stages, without repeating output sinks
+(including `SAVE`).
 
 Alt+L pages the last staged result, Alt+E opens a read-only temporary copy in
-`$VISUAL` / `$EDITOR` / `vi`, and Alt+Y copies it. Each action re-renders retained
+`$VISUAL` / `$EDITOR` / `vi`, and Alt+Y copies it. Alt+S puts `| SAVE` and
+your home directory, spelled out, on the input line; finish the file name and
+press Enter to save the last result. Each action re-renders retained
 structured output without screen width, margin or display limits. The pager
 keeps configured colour; the editor has no colour, and clipboard output is also
 ASCII. Plain-text commands fall back to retained text. These actions never
@@ -437,8 +440,9 @@ Before
 any output is available they show a brief hint. Alt+L and Alt+Y replace the
 editor's downcase-word and yank-pop bindings.
 
-Configure `repl.bindings.output.page`, `repl.bindings.output.editor` and
-`repl.bindings.output.copy` with F2–F12, Alt+Enter, Alt+L, Alt+E, Alt+Y or `none`.
+Configure `repl.bindings.output.page`, `repl.bindings.output.editor`,
+`repl.bindings.output.copy` and `repl.bindings.output.save` with F2–F12,
+Alt+Enter, Alt+L, Alt+E, Alt+Y, Alt+S, Alt+R or `none`.
 The output shortcuts are available in interactive sessions; basic and JSON
 sessions omit shortcuts as above.
 
@@ -500,7 +504,7 @@ that still need an argument. With two or three suggestions, press Alt+Enter
 again to cycle in the displayed order while the inserted line is unchanged;
 an edit restarts at the first choice. More than three suggestions stay text-only
 and clear the previous insertion choices. Commands are formatted for the current shell. Set `repl.bindings.hint.insert` to `Alt+Enter`
-(the default), `F2` through `F12`, `Alt+L`, `Alt+E`, `Alt+Y`, or `none`; duplicate bindings are rejected.
+(the default), `F2` through `F12`, `Alt+L`, `Alt+E`, `Alt+Y`, `Alt+S`, `Alt+R`, or `none`; duplicate bindings are rejected.
 Hints without a command do not replace the remembered command. Native commands
 produce hints with `NativeCommandContext::run_hint`; `CommandScope::run_hint`
 retains recovery commands in errors. No terminal text is scraped.
