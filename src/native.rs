@@ -1314,10 +1314,13 @@ impl NativeCommandRegistry {
             .collect()
     }
 
-    /// Collects inherited wire auth by canonical command path.
-    pub(crate) fn command_auth(&self) -> BTreeMap<CommandPath, DescribeCommandAuthV1> {
+    /// Collects inherited wire auth for one root, by canonical command path.
+    pub(crate) fn command_auth_for(
+        &self,
+        root: &str,
+    ) -> BTreeMap<CommandPath, DescribeCommandAuthV1> {
         let mut registry = BTreeMap::new();
-        for command in self.commands.values() {
+        if let Some(command) = self.command(root) {
             let mut describe = command.describe();
             describe.inherit_auth_from_parents();
             collect_command_auth(&mut registry, &describe, &[]);
