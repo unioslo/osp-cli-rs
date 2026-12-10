@@ -266,7 +266,7 @@ fn registry_catalog_and_policy_projection_cover_lookup_completion_and_root_auth_
     assert!(registry.command("LDAP").is_some());
     assert!(registry.command(" ldap ").is_some());
 
-    let policy = registry.command_auth();
+    let policy = registry.command_auth_for("ldap");
     assert!(policy.contains_key(&CommandPath::new(["ldap"])));
     let user_policy = policy
         .get(&CommandPath::new(["ldap", "user"]))
@@ -365,7 +365,7 @@ impl NativeCommand for TestNativeCommandWithNestedAuth {
 #[test]
 fn registry_collects_nested_auth_policies_when_describe_is_overridden_unit() {
     let default_registry = NativeCommandRegistry::new().with_command(TestNativeCommand);
-    let inherited_auth = default_registry.command_auth();
+    let inherited_auth = default_registry.command_auth_for("ldap");
     let inherited_policy = inherited_auth
         .get(&CommandPath::new(["ldap", "user"]))
         .expect("default child policy should inherit the root auth contract");
@@ -376,7 +376,7 @@ fn registry_collects_nested_auth_policies_when_describe_is_overridden_unit() {
 
     let overridden_registry =
         NativeCommandRegistry::new().with_command(TestNativeCommandWithNestedAuth);
-    let overridden_auth = overridden_registry.command_auth();
+    let overridden_auth = overridden_registry.command_auth_for("ldap");
     let user_policy = overridden_auth
         .get(&CommandPath::new(["ldap", "user"]))
         .expect("nested native policy should exist");

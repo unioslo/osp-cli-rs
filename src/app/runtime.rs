@@ -599,8 +599,17 @@ impl AppRuntime {
 #[derive(Clone, Default)]
 pub(crate) struct AuthState {
     access_policy: Option<Arc<dyn AccessPolicy>>,
+    /// Plugin command auth; plugins are already described when discovered.
     command_auth: BTreeMap<CommandPath, DescribeCommandAuthV1>,
+    /// Native command auth comes from building the command's clap tree, which
+    /// costs milliseconds per command, so each root is described on first
+    /// lookup instead of all of them at startup.
+    native: NativeCommandRegistry,
+    native_auth: Arc<std::sync::Mutex<NativeAuth>>,
 }
+
+/// Command auth per native root, filled as roots are looked up.
+type NativeAuth = BTreeMap<String, BTreeMap<CommandPath, DescribeCommandAuthV1>>;
 
 impl AuthState {
     pub(crate) fn for_policy(
@@ -635,11 +644,25 @@ impl AuthState {
                 !builtins.contains(root) && native_commands.command(root).is_none()
             })
         });
-        command_auth.extend(native_commands.command_auth());
         Self {
             command_auth,
             access_policy: None,
+            native: native_commands.clone(),
+            native_auth: Arc::default(),
         }
+    }
+
+    fn command_auth_for(&self, path: &CommandPath) -> Option<DescribeCommandAuthV1> {
+        let root = path.as_slice().first()?.to_ascii_lowercase();
+        if self.native.command(&root).is_none() {
+            return self.command_auth.get(path).cloned();
+        }
+        let mut native = self.native_auth.lock().unwrap_or_else(|e| e.into_inner());
+        native
+            .entry(root)
+            .or_insert_with_key(|root| self.native.command_auth_for(root))
+            .get(path)
+            .cloned()
     }
 
     pub(crate) fn local_checks(
@@ -666,7 +689,20 @@ impl AuthState {
         let root = description.name.trim().to_ascii_lowercase();
         self.command_auth
             .retain(|path, _| path.as_slice().first() != Some(&root));
-        crate::plugin::catalog::collect_command_auth(&mut self.command_auth, description, &[]);
+        let mut auth = BTreeMap::new();
+        crate::plugin::catalog::collect_command_auth(&mut auth, description, &[]);
+        if self.native.command(&root).is_some() {
+            // Copy before writing: clones of this state keep their own view.
+            let mut native = self
+                .native_auth
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            native.insert(root, auth);
+            self.native_auth = Arc::new(std::sync::Mutex::new(native));
+        } else {
+            self.command_auth.extend(auth);
+        }
     }
 
     /// Evaluates an external command root.
@@ -676,7 +712,7 @@ impl AuthState {
 
     /// Combines product visibility with declared command auth for all readers.
     pub fn external_command_path_access(&self, path: &CommandPath) -> CommandAccess {
-        self.external_command_access_with_auth(path, self.command_auth.get(path))
+        self.external_command_access_with_auth(path, self.command_auth_for(path).as_ref())
     }
 
     pub(crate) fn external_command_access_with_auth(

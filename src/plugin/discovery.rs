@@ -38,8 +38,11 @@ impl PluginManager {
             let Ok(entries) = std::fs::read_dir(root) else {
                 continue;
             };
+            // PATH roots like /usr/bin hold thousands of entries; skip the
+            // non-plugins before allocating and sorting their paths.
             let mut paths = entries
                 .flatten()
+                .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"osp-"))
                 .map(|entry| entry.path())
                 .collect::<Vec<_>>();
             paths.sort();
