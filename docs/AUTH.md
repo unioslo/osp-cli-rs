@@ -38,7 +38,10 @@ owner with native integrations instead of copying tokens into the host.
 
 `before_run` receives the canonical path available from the cached grammar;
 `before_dispatch` runs earlier. If a cached grammar rejects an invocation, the hook receives the known canonical
-prefix before `prepare_invocation_metadata` runs. The host refreshes metadata at
+prefix before `prepare_invocation_metadata` runs. During that call,
+`context.parse_failure` borrows the normalized arguments, local grammar, clap
+diagnostic and help intent from the initial parse. Use these to decide whether
+fresh declarations could resolve the request. The host refreshes metadata at
 most once and authorizes the final canonical path using the refreshed auth
 metadata. Explicit external help may pass `before_dispatch` before refreshing
 metadata; an unavailable refresh keeps cached help usable. Native help uses clap

@@ -255,7 +255,7 @@ pub mod ui;
 pub use crate::app::{App, run_from, run_process};
 pub use crate::native::{
     InvocationElevation, NativeCommand, NativeCommandContext, NativeCommandOutcome,
-    NativeCommandRegistry, NativeEffect, NativePagination, NativeProgressEvent,
+    NativeCommandRegistry, NativeEffect, NativePagination, NativeParseFailure, NativeProgressEvent,
     NativeProgressFrame, NativeProgressSink, NativePromptContextEntry, NativeSessionContext,
     NativeSessionContextEntry,
 };

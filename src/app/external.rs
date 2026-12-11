@@ -322,7 +322,6 @@ impl NativeParse {
 struct NativeIntent {
     requirement: ExternalPathAccessRequirement,
     render_help: bool,
-    refresh_metadata: bool,
 }
 
 impl NativeIntent {
@@ -342,7 +341,6 @@ impl NativeIntent {
                 ExternalPathAccessRequirement::Runnable
             },
             render_help,
-            refresh_metadata: parsed.matches.is_err(),
         }
     }
 }
@@ -351,15 +349,22 @@ fn refresh_native_parse(
     command: &dyn crate::native::NativeCommand,
     session_context: &crate::native::NativeSessionContext,
     args: &[String],
-    context: &NativeCommandContext<'_>,
+    context: NativeCommandContext<'_>,
     parsed: NativeParse,
     intent: &NativeIntent,
 ) -> Result<NativeParse> {
-    if !intent.refresh_metadata {
+    let Err(error) = &parsed.matches else {
         return Ok(parsed);
-    }
+    };
     let name = parsed.grammar.get_name().to_string();
-    let refreshed = command.prepare_invocation_metadata(args, context);
+    let mut context = context;
+    context.parse_failure = Some(crate::NativeParseFailure {
+        args: &parsed.args,
+        grammar: &parsed.grammar,
+        error,
+        help_requested: intent.requirement == ExternalPathAccessRequirement::Visible,
+    });
+    let refreshed = command.prepare_invocation_metadata(args, &context);
     if matches!(refreshed, Ok(true)) {
         session_context.request_completion_refresh();
     }
@@ -433,7 +438,7 @@ fn run_native_invocation(
             command,
             &state.session.native_context,
             args,
-            &NativeCommandContext::new(
+            NativeCommandContext::new(
                 state.runtime.config.resolved(),
                 runtime_hints_for_invocation(&state.runtime, invocation),
             )

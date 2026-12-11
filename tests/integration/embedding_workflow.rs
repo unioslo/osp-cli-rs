@@ -33,9 +33,16 @@ impl NativeCommand for CredentialProbe {
     fn prepare_invocation_metadata(
         &self,
         args: &[String],
-        _context: &osp_cli::NativeCommandContext<'_>,
+        context: &osp_cli::NativeCommandContext<'_>,
     ) -> Result<bool> {
-        assert!(args == ["get"] || args == ["--help"]);
+        let failure = context.parse_failure.unwrap();
+        assert_eq!(failure.args, args);
+        assert_eq!(failure.grammar.get_name(), "credential-probe");
+        assert_eq!(failure.help_requested, args == ["--help"]);
+        assert_eq!(
+            failure.error.kind() == clap::error::ErrorKind::DisplayHelp,
+            failure.help_requested
+        );
         Ok(!self.0.swap(true, Ordering::SeqCst))
     }
 
@@ -53,8 +60,9 @@ impl NativeCommand for CredentialProbe {
     fn execute(
         &self,
         args: &[String],
-        _context: &NativeCommandContext<'_>,
+        context: &NativeCommandContext<'_>,
     ) -> Result<NativeCommandOutcome> {
+        assert!(context.parse_failure.is_none());
         let matches = self.command().try_get_matches_from(
             std::iter::once("credential-probe".to_owned()).chain(args.iter().cloned()),
         )?;

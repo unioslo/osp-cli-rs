@@ -79,6 +79,21 @@ impl InvocationElevation {
     }
 }
 
+/// The host's first parse, borrowed while a command decides whether fresh
+/// declarations could help. Includes clap's help and version responses.
+#[derive(Clone, Copy)]
+pub struct NativeParseFailure<'a> {
+    /// Arguments after host and command normalization, without the root name.
+    pub args: &'a [String],
+    /// Local grammar used for this parse.
+    pub grammar: &'a Command,
+    /// The original clap diagnostic, including its structured context.
+    pub error: &'a clap::Error,
+    /// The host classified this request as informational, even if the
+    /// command path was unknown and clap could not display help.
+    pub help_requested: bool,
+}
+
 /// Runtime context passed to native command implementations.
 ///
 /// This keeps the command surface small and stable: commands receive the
@@ -92,6 +107,8 @@ pub struct NativeCommandContext<'a> {
     pub runtime_hints: RuntimeHints,
     /// Explicit elevation intent for this execution.
     pub invocation_elevation: InvocationElevation,
+    /// Available only during [`NativeCommand::prepare_invocation_metadata`].
+    pub parse_failure: Option<NativeParseFailure<'a>>,
     /// Session-scoped native context that may be surfaced by the host REPL.
     pub session_context: NativeSessionContext,
     /// Structured command hints and history entries for the hosting REPL.
@@ -109,6 +126,7 @@ impl<'a> NativeCommandContext<'a> {
             config,
             runtime_hints,
             invocation_elevation: InvocationElevation::Ordinary,
+            parse_failure: None,
             session_context: NativeSessionContext::default(),
             repl_feedback: Default::default(),
             command_scope: Default::default(),
