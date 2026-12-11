@@ -7,15 +7,9 @@ pub fn apply(
     items: crate::core::output_model::OutputItems,
     spec: &str,
 ) -> anyhow::Result<crate::core::output_model::OutputItems> {
-    let stage = if spec.trim().is_empty() {
-        crate::dsl::compiled::CompiledStage::Clean
-    } else {
-        crate::dsl::compiled::CompiledStage::Question(super::quick::compile(&format!(
-            "?{}",
-            spec.trim()
-        ))?)
-    };
-    crate::dsl::engine::apply_stage(items.into(), &stage).map(Into::into)
+    let mut output = crate::core::OutputResult::from_rows(Vec::new());
+    output.items = items;
+    crate::dsl::apply_output_pipeline(output, &[format!("? {spec}")]).map(|output| output.items)
 }
 
 pub(crate) fn clean_rows(rows: Vec<Row>) -> Vec<Row> {

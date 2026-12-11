@@ -1,5 +1,5 @@
-#[cfg(test)]
-use crate::dsl::verbs::common::map_group_rows;
+mod text;
+
 use std::collections::HashSet;
 
 use anyhow::{Result, anyhow};
@@ -7,6 +7,7 @@ use serde_json::Value;
 
 #[cfg(test)]
 use crate::core::output_model::Group;
+use crate::core::output_model::OutputMeta;
 use crate::core::row::Row;
 use crate::dsl::{
     eval::{
@@ -17,6 +18,7 @@ use crate::dsl::{
         },
         resolve::{compact_sparse_arrays, resolve_pairs, resolve_values_truthy, sparse_hole},
     },
+    model::RowSet,
     parse::{
         key_spec::ExactMode,
         lexer::{Span, StageSegment, tokenize_stage_words},
@@ -27,12 +29,13 @@ use crate::dsl::{
 use super::selector;
 
 #[derive(Debug, Clone)]
-pub(crate) struct QuickPlan {
-    spec: CompiledQuickSpec,
+pub(crate) enum QuickPlan {
+    Bare { terms: Vec<String>, try_field: bool },
+    Explicit(CompiledQuickSpec),
 }
 
 #[derive(Debug, Clone)]
-struct CompiledQuickSpec {
+pub(crate) struct CompiledQuickSpec {
     scope: QuickScope,
     selector: selector::CompiledSelector,
     key_not_equals: bool,
@@ -71,20 +74,138 @@ impl CompiledQuickSpec {
 }
 
 impl QuickPlan {
-    /// Whether this stage narrows fields instead of filtering rows: quick
-    /// search reshapes a lone object, except for presence checks.
-    pub(crate) fn narrows(&self, row_count: usize) -> bool {
-        row_count == 1 && !self.spec.existence()
+    /// Apply search to canonical rows and report whether columns were projected.
+    pub(crate) fn apply_set(&self, set: &mut RowSet, meta: &OutputMeta) -> bool {
+        let projected = match self {
+            Self::Explicit(spec) => {
+                // Explicit scopes and operators retain their per-partition behavior.
+                let mut projected = false;
+                for partition in &mut set.partitions {
+                    if partition.rows.len() == 1 && !spec.existence() {
+                        partition.rows = narrow_row(&partition.rows[0], spec);
+                        projected = true;
+                    } else {
+                        partition.rows.retain(|row| matches_row(row, spec));
+                    }
+                }
+                projected
+            }
+            Self::Bare { terms, try_field } => {
+                (*try_field && project_field(set, meta, &terms[0])) || text::apply(set, terms)
+            }
+        };
+        if set.grouped {
+            set.partitions.retain(|group| !group.rows.is_empty());
+        }
+        projected
     }
 
     pub(crate) fn matches_row_filter_mode(&self, row: &Row) -> bool {
-        matches_row(row, &self.spec)
+        match self {
+            Self::Explicit(spec) => matches_row(row, spec),
+            Self::Bare { terms, .. } => text::matches_document_row(row, terms),
+        }
     }
+}
+
+/// Resolve intent once for the whole table. A row missing the chosen
+/// field must not become a text hit just because a value contains its name.
+fn project_field(set: &mut RowSet, meta: &OutputMeta, token: &str) -> bool {
+    if set.grouped
+        && set.partitions.iter().any(|group| {
+            group
+                .groups
+                .keys()
+                .chain(group.aggregates.keys())
+                .any(|key| eq_case_insensitive(key, token))
+        })
+    {
+        return false;
+    }
+    project_exact(set, token)
+        || selector::displayed_field(meta, token).is_some_and(|field| project_exact(set, field))
+}
+
+fn project_exact(set: &mut RowSet, token: &str) -> bool {
+    // Top-level fields win over identically named descendants in other rows.
+    if !selector::token_uses_structural_path(token)
+        && set
+            .partitions
+            .iter()
+            .flat_map(|group| &group.rows)
+            .any(|row| row.keys().any(|key| eq_case_insensitive(key, token)))
+    {
+        for group in &mut set.partitions {
+            group.rows.retain_mut(|row| {
+                row.retain(|key, _| eq_case_insensitive(key, token));
+                !row.is_empty()
+            });
+        }
+        return true;
+    }
+
+    let spec = CompiledQuickSpec {
+        selector: selector::CompiledSelector::from_token(
+            token.to_string(),
+            ExactMode::CaseInsensitive,
+        ),
+        scope: QuickScope::KeyOnly,
+        key_not_equals: false,
+        fuzzy: false,
+    };
+    let projections = set
+        .partitions
+        .iter()
+        .map(|group| {
+            group
+                .rows
+                .iter()
+                .flat_map(|row| narrow_row(row, &spec))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    if projections.iter().all(Vec::is_empty) {
+        return false;
+    }
+    for (group, rows) in set.partitions.iter_mut().zip(projections) {
+        group.rows = rows;
+    }
+    true
 }
 
 pub(crate) fn compile(raw_stage: &str) -> Result<QuickPlan> {
     let mut parsed = parse_quick_spec(raw_stage);
-    parsed.key_spec.token = decode_search_token(&parsed.key_spec.token)?;
+    let raw_token = &parsed.key_spec.token;
+    let words = tokenize_stage_words(&StageSegment {
+        raw: raw_token.clone(),
+        span: Span {
+            start: 0,
+            end: raw_token.len(),
+        },
+    })?;
+    if raw_token == raw_stage.trim() {
+        let try_field = words.len() == 1 && words[0].text == *raw_token;
+        let mut terms = Vec::new();
+        for word in words {
+            if !word.text.is_empty() && !terms.contains(&word.text) {
+                terms.push(word.text);
+            }
+        }
+        if terms.is_empty() {
+            return Err(anyhow!("quick stage requires a search token"));
+        }
+        return Ok(QuickPlan::Bare { terms, try_field });
+    }
+
+    // Explicit operators accept a single operand including its original spacing.
+    let mut decoded = String::with_capacity(raw_token.len());
+    let mut previous_end = 0;
+    for word in words {
+        decoded.push_str(&raw_token[previous_end..word.span.start]);
+        decoded.push_str(&word.text);
+        previous_end = word.span.end;
+    }
+    parsed.key_spec.token = decoded;
     let spec = CompiledQuickSpec::from_parsed(parsed);
     let token = spec.token().trim();
     if token.is_empty() {
@@ -107,44 +228,24 @@ pub(crate) fn compile(raw_stage: &str) -> Result<QuickPlan> {
             ));
         }
     }
-    Ok(QuickPlan { spec })
-}
-
-fn decode_search_token(raw_token: &str) -> Result<String> {
-    let segment = StageSegment {
-        raw: raw_token.to_string(),
-        span: Span {
-            start: 0,
-            end: raw_token.len(),
-        },
-    };
-    let words = tokenize_stage_words(&segment)?;
-    let mut decoded = String::with_capacity(raw_token.len());
-    let mut previous_end = 0;
-    for (index, word) in words.iter().enumerate() {
-        if index > 0 {
-            decoded.push_str(&raw_token[previous_end..word.span.start]);
-        }
-        decoded.push_str(&word.text);
-        previous_end = word.span.end;
-    }
-    Ok(decoded)
-}
-
-pub(crate) fn apply_with_plan(mut rows: Vec<Row>, plan: &QuickPlan) -> Result<Vec<Row>> {
-    if plan.narrows(rows.len()) {
-        return Ok(narrow_row(rows.remove(0), &plan.spec));
-    }
-    Ok(rows
-        .into_iter()
-        .filter(|row| plan.matches_row_filter_mode(row))
-        .collect())
+    Ok(QuickPlan::Explicit(spec))
 }
 
 #[cfg(test)]
-#[cfg_attr(coverage_nightly, coverage(off))]
-pub(crate) fn apply_groups_with_plan(groups: Vec<Group>, plan: &QuickPlan) -> Result<Vec<Group>> {
-    map_group_rows(groups, |rows| apply_with_plan(rows, plan))
+fn apply_with_plan(rows: Vec<Row>, plan: &QuickPlan) -> Result<Vec<Row>> {
+    let mut set = RowSet::rows(rows);
+    plan.apply_set(&mut set, &OutputMeta::default());
+    Ok(set.partitions.remove(0).rows)
+}
+
+#[cfg(test)]
+fn apply_groups_with_plan(groups: Vec<Group>, plan: &QuickPlan) -> Result<Vec<Group>> {
+    let mut set = RowSet {
+        partitions: groups,
+        grouped: true,
+    };
+    plan.apply_set(&mut set, &OutputMeta::default());
+    Ok(set.partitions)
 }
 
 fn matches_row(row: &Row, spec: &CompiledQuickSpec) -> bool {
@@ -237,8 +338,8 @@ fn match_flat_row(flat: &Row, spec: &CompiledQuickSpec) -> RowMatch {
     }
 }
 
-fn narrow_row(row: Row, spec: &CompiledQuickSpec) -> Vec<Row> {
-    let flat = flatten_row(&row);
+fn narrow_row(row: &Row, spec: &CompiledQuickSpec) -> Vec<Row> {
+    let flat = flatten_row(row);
     let result = match_flat_row(&flat, spec);
     let negated = spec.negated();
     if !result.matched && !negated {

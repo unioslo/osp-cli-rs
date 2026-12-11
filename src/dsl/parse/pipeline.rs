@@ -81,7 +81,8 @@ pub fn parse_stage(raw_stage: &str) -> Result<ParsedStage, LexerError> {
         return Ok(empty_quick_stage(raw_stage));
     };
 
-    let verb = first.text.to_ascii_uppercase();
+    // A quoted verb is search text, even for the pre-dispatch help stage.
+    let verb = segment.raw[first.span.start..first.span.end].to_ascii_uppercase();
     let spec = stage_spec_after_first_token(&segment, first.span.end);
 
     Ok(ParsedStage::new(

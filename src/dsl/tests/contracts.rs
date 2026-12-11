@@ -362,11 +362,11 @@ fn grouped_row_stage_contract_preserves_metadata_and_transforms_rows() {
 
     let filtered = apply_output_pipeline(grouped_output(), &["F uid=alice".to_string()])
         .expect("grouped filter should work");
-    assert_group_metadata(&filtered, 1);
+    assert_group_metadata(&filtered, 2);
 
     let quick = apply_output_pipeline(grouped_output(), &["ops".to_string()])
         .expect("grouped quick should work");
-    assert_group_metadata(&quick, 1);
+    assert_group_metadata(&quick, 2);
 
     let value_only = apply_output_pipeline(grouped_output(), &["V åle".to_string()])
         .expect("grouped value quick should work");

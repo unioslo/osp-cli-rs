@@ -12,8 +12,8 @@ pub struct VerbInfo {
 const VERBS: &[VerbInfo] = &[
     VerbInfo {
         verb: "F",
-        summary: "Filter rows",
-        help: "F field OP value; OP: = == != > >= < <= ~. F field text contains text. Example: F status=running. Quote regex alternation: F name ~ 'foo|bar'. Ordered comparisons accept now and now-N{s,m,h,d} for fetched rows only. Naive dates/times use local timezone; use RFC3339 offsets for ambiguous DST times.",
+        summary: "Keep complete matching rows or groups",
+        help: "F field OP value; OP: = == != > >= < <= ~. F field text tests containment. F status=running keeps complete records. A bare search like | running narrows matching lists. Quote regex alternation: F name ~ 'foo|bar'. Ordered comparisons accept now and now-N{s,m,h,d} for fetched rows only. Naive dates/times use local timezone; use RFC3339 offsets for ambiguous DST times.",
     },
     VerbInfo {
         verb: "P",
@@ -28,7 +28,7 @@ const VERBS: &[VerbInfo] = &[
     VerbInfo {
         verb: "G",
         summary: "Group rows",
-        help: "G field [AS alias] [field ...]. Example: G provider. Group keys and aggregates are metadata; member rows remain canonical. F tests matching header fields first, otherwise members; S and L act on groups.",
+        help: "G field [AS alias] [field ...]. Example: G provider. Group keys and aggregates are metadata; member rows remain canonical. F keeps a whole group by header or matching member. Filter before G to select members. S and L act on groups.",
     },
     VerbInfo {
         verb: "A",
@@ -78,12 +78,12 @@ const VERBS: &[VerbInfo] = &[
     VerbInfo {
         verb: "V",
         summary: "Value-only quick search",
-        help: "V [!|=|==|!=|%]text. Match values, retaining whole rows. Example: V running. != is negated case-insensitive equality.",
+        help: "V [!|=|==|!=|%]text. Search values only. One object narrows to matching fields and items. Example: V running. != is negated case-insensitive equality.",
     },
     VerbInfo {
         verb: "K",
         summary: "Key-only quick search",
-        help: "K [!|=|==|!=|%]field. Match keys, retaining whole rows. Example: K requester.",
+        help: "K [!|=|==|!=|%]field. Search keys only. One object narrows to matching fields. Example: K requester.",
     },
     VerbInfo {
         verb: "?",

@@ -19,6 +19,18 @@ use crate::dsl::{
     },
 };
 
+/// A displayed label identifies a field only when it names a single column.
+pub(crate) fn displayed_field<'a>(meta: &'a crate::core::OutputMeta, key: &str) -> Option<&'a str> {
+    let columns = meta.display_columns.as_ref()?;
+    let labels = meta.display_column_labels.as_ref()?;
+    let mut matching = labels
+        .iter()
+        .zip(columns)
+        .filter(|(label, _)| crate::dsl::eval::matchers::eq_case_insensitive(label, key));
+    let (_, column) = matching.next()?;
+    matching.next().is_none().then_some(column)
+}
+
 /// Compile-time split between structural path semantics and permissive
 /// descendant matching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

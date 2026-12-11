@@ -17,7 +17,7 @@ fn row(value: serde_json::Value) -> Row {
 #[test]
 fn compile_classifies_structural_selectors_and_rejects_invalid_fuzzy_forms_unit() {
     let plan = compile("!sections[0].entries[0]").expect("quick should compile");
-    assert!(plan.spec.is_structural());
+    assert!(matches!(plan, super::QuickPlan::Explicit(spec) if spec.is_structural()));
 
     assert!(compile("   ").is_err());
     assert!(compile("% ?uid").is_err());
@@ -48,7 +48,7 @@ fn quick_search_keeps_leading_scope_letters_in_ordinary_tokens_unit() {
 }
 
 #[test]
-fn quick_family_narrows_single_rows_and_filters_multiple_rows_unit() {
+fn quick_family_narrows_one_object_and_preserves_table_context_unit() {
     let matching = row(json!({
         "uid": "alice",
         "roles": ["eng", "ops"],
@@ -74,7 +74,7 @@ fn quick_family_narrows_single_rows_and_filters_multiple_rows_unit() {
             &compile("ops").unwrap()
         )
         .unwrap(),
-        vec![matching.clone()]
+        vec![row(json!({"uid":"alice", "roles":["ops"], "city":"Oslo"}))]
     );
     assert_eq!(
         apply_with_plan(vec![matching.clone()], &compile("! ops").unwrap()).unwrap(),

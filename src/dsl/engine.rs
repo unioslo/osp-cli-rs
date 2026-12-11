@@ -11,7 +11,7 @@ use crate::core::{
 use anyhow::Result;
 
 use crate::dsl::verbs::{
-    aggregate, collapse, filter, group, jq, limit, project, question, quick, sort, unroll, values,
+    aggregate, collapse, filter, group, jq, limit, project, question, sort, unroll, values,
 };
 use crate::dsl::{
     compiled::{CompiledPipeline, CompiledStage},
@@ -107,21 +107,8 @@ pub fn apply_output_pipeline(output: OutputResult, stages: &[String]) -> Result<
 /// an empty or single-group result. Only plain keys of `F`, `S`, `G` and `P`
 /// are checked; values, directions and aliases pass through unchanged.
 fn resolve_stage_keys(output: &OutputResult, stages: &[String]) -> Result<Vec<String>> {
-    let rows = crate::core::output_model::output_items_to_rows(&output.items);
-    if rows.is_empty() {
-        return Ok(stages.to_vec());
-    }
-    let labels = match (
-        &output.meta.display_columns,
-        &output.meta.display_column_labels,
-    ) {
-        (Some(columns), Some(labels)) => labels
-            .iter()
-            .zip(columns)
-            .map(|(label, column)| (label.to_ascii_lowercase(), column.clone()))
-            .collect::<std::collections::BTreeMap<_, _>>(),
-        _ => std::collections::BTreeMap::new(),
-    };
+    let rows =
+        std::cell::LazyCell::new(|| crate::core::output_model::output_items_to_rows(&output.items));
     let resolve = |key: &str| -> Result<String> {
         let bare = key.trim_start_matches(['!', '?', '=', '-', '+']);
         let prefix = &key[..key.len() - bare.len()];
@@ -131,7 +118,7 @@ fn resolve_stage_keys(output: &OutputResult, stages: &[String]) -> Result<Vec<St
         }) {
             return Ok(key.to_string());
         }
-        if let Some(field) = labels.get(&bare.to_ascii_lowercase()) {
+        if let Some(field) = crate::dsl::verbs::selector::displayed_field(&output.meta, bare) {
             return Ok(format!("{prefix}{field}"));
         }
         let columns = rows
@@ -159,8 +146,8 @@ fn resolve_stage_keys(output: &OutputResult, stages: &[String]) -> Result<Vec<St
             let Some(verb) = tokens.first() else {
                 return Ok(stage.clone());
             };
-            let verb = verb.text.to_ascii_uppercase();
-            if !matches!(verb.as_str(), "F" | "S" | "G" | "P") {
+            let verb = stage[verb.span.start..verb.span.end].to_ascii_uppercase();
+            if !matches!(verb.as_str(), "F" | "S" | "G" | "P") || rows.is_empty() {
                 return Ok(stage.clone());
             }
             let mut replacements = Vec::new();
@@ -303,11 +290,10 @@ pub(crate) fn run_compiled(
             anyhow::ensure!(output.meta.save_to.is_none(), "Use SAVE once per command");
             output.meta.save_to = Some(path.clone());
         }
-        let narrows = stage.quick_plan().is_some_and(|plan| {
-            rows.partitions
-                .iter()
-                .any(|partition| plan.narrows(partition.rows.len()))
-        });
+        // Only the search itself knows whether it projected columns. Help
+        // remains a sequence of annotated lines, even after `L 1`.
+        let quick = stage.quick_plan().filter(|_| !output.meta.document_rows);
+        let narrows = quick.is_some_and(|plan| plan.apply_set(&mut rows, &output.meta));
         if narrows || !stage.behavior().preserves_render_recommendation {
             // Shape changes, including quick narrowing a lone object, derive
             // columns from the result. Field-keyed
@@ -340,7 +326,9 @@ pub(crate) fn run_compiled(
             output.meta.document_row_roles = roles;
         } else {
             output.meta.document_row_roles.clear();
-            rows = apply_stage(rows, stage)?;
+            if quick.is_none() {
+                rows = apply_stage(rows, stage)?;
+            }
         }
         if (narrows || !stage.behavior().preserves_render_recommendation)
             && output.meta.title_field.as_ref().is_some_and(|field| {
@@ -406,10 +394,7 @@ fn apply_document_stage(
     }
 }
 
-pub(crate) fn apply_stage(items: RowSet, stage: &CompiledStage) -> Result<RowSet> {
-    if let Some(plan) = stage.quick_plan() {
-        return items.map_rows(|rows| quick::apply_with_plan(rows, plan));
-    }
+fn apply_stage(items: RowSet, stage: &CompiledStage) -> Result<RowSet> {
     match stage {
         CompiledStage::Filter(plan) => filter::apply_set(items, plan),
         CompiledStage::Project(plan) => items.map_rows(|rows| project::apply_with_plan(rows, plan)),
@@ -430,7 +415,9 @@ pub(crate) fn apply_stage(items: RowSet, stage: &CompiledStage) -> Result<RowSet
         CompiledStage::Quick(_)
         | CompiledStage::Question(_)
         | CompiledStage::ValueQuick(_)
-        | CompiledStage::KeyQuick(_) => unreachable!("quick family dispatched above"),
+        | CompiledStage::KeyQuick(_) => {
+            unreachable!("quick search is handled with output metadata")
+        }
     }
 }
 

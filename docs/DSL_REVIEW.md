@@ -32,11 +32,10 @@ within the JSON i64/u64 range and otherwise fall back to floating point.
 Mixed or floating-point arithmetic may lose precision. Timestamp comparisons
 preserve fractional seconds; history bounds convert explicitly to milliseconds.
 
-Addressed quick expressions can prune nested structure while ordinary quick
-search filters complete records. Presence, null and truthiness also remain
-separate concerns. Use the documented examples and existing public pipeline
-contracts for these distinctions; a common substrate alone cannot prove
-semantic equivalence.
+Bare search can project fields or narrow matching lists recursively. Its
+matcher owns the decision to invalidate presentation metadata when projecting
+columns. `F` keeps whole records or groups. Grouped predicates resolve against
+headers first, then consider all member values together before negation.
 
 A bare literal field selector prefers a root field, including its nested leaves.
 It falls back to descendant keys only when that root field is absent. Opt-in
