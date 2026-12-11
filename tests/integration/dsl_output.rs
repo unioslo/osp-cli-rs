@@ -109,14 +109,27 @@ fn only_explicit_grouping_creates_groups_and_continuations_keep_them() {
 }
 
 #[test]
-fn negated_group_filters_use_the_field_owner() {
+fn grouped_search_counts_matches_and_group_filters_count_teammates() {
     let input = OutputResult::from_rows(vec![
         row! {"dept" => "ops", "uid" => "alice"},
         row! {"dept" => "ops", "uid" => "bob"},
         row! {"dept" => "dev", "uid" => "carol"},
     ]);
+    for (stages, count) in [
+        (["G dept", "F uid=alice", "C"], 2),
+        (["G dept", "ops", "C"], 2),
+        (["G dept", "ops alice", "C"], 1),
+        (["F uid=alice", "G dept", "C"], 1),
+    ] {
+        let output = pipeline(input.clone(), &stages);
+        assert_eq!(
+            output.as_rows().unwrap(),
+            &[row! {"dept" => "ops", "count" => count}],
+            "{stages:?}"
+        );
+    }
     for (predicate, expected) in [
-        ("F uid!=alice", vec!["bob", "carol"]),
+        ("F uid!=alice", vec!["carol"]),
         ("F dept!=ops", vec!["carol"]),
     ] {
         let output = pipeline(input.clone(), &["G dept", predicate]);
@@ -250,6 +263,91 @@ fn jq_evaluates_empty_input_instead_of_skipping_the_expression() {
             serde_json::to_value(output.as_rows().unwrap()).unwrap(),
             expected
         );
+    }
+}
+
+#[test]
+fn search_narrows_nested_lists_without_combining_different_members() {
+    let input = OutputResult::from_rows(vec![
+        row! {"provider" => "nrec", "project" => "ops", "vms" => json!([
+            {"name": "atlas", "image": "RHEL 9", "roles": ["worker", "web", "web"]},
+            {"name": "boreas", "image": "RHEL 8", "roles": ["web"]}
+        ])},
+        row! {"provider" => "nrec", "project" => "dev", "vms" => json!([
+            {"name": "calypso", "image": "RHEL 9", "roles": ["worker"]},
+            {"name": "dione", "image": "RHEL 8", "roles": ["web"]}
+        ])},
+    ]);
+    let selected = pipeline(input.clone(), &[r#"nrec "RHEL 9" web"#]);
+    assert_eq!(
+        selected.as_rows().unwrap(),
+        &[row! {
+            "provider" => "nrec", "project" => "ops",
+            "vms" => json!([{"name": "atlas", "image": "RHEL 9", "roles": ["web", "web"]}])
+        }]
+    );
+
+    let scoped = pipeline(input.clone(), &["P project vms", r#""RHEL 9""#]);
+    let continued = pipeline(scoped, &["web"]);
+    let together = pipeline(input.clone(), &["P project vms", r#""RHEL 9""#, "web"]);
+    assert_eq!(continued.items, together.items);
+    assert_eq!(
+        continued.as_rows().unwrap(),
+        &[row! {
+            "project" => "ops", "vms" => selected.as_rows().unwrap()[0]["vms"].clone()
+        }]
+    );
+    let complete = pipeline(input.clone(), &["F vms.name=atlas"]);
+    assert_eq!(complete.as_rows().unwrap(), &input.as_rows().unwrap()[..1]);
+}
+
+#[test]
+fn parent_fields_supply_context_for_a_member_search() {
+    let members = json!([{"uid":"ada", "role":"dev"}, {"uid":"bob", "role":"ops membership"}]);
+    let input = OutputResult::from_rows(vec![
+        row! {"team" => "ops", "members" => members.clone()},
+        row! {"team" => "research", "members" => members},
+    ]);
+    for query in ["ops ada", "ada ops ops", "ops  'ada'"] {
+        let output = pipeline(input.clone(), &[query]);
+        assert_eq!(
+            output.as_rows().unwrap(),
+            &[row! {
+                "team" => "ops", "members" => json!([{"uid":"ada", "role":"dev"}])
+            }],
+            "{query}"
+        );
+    }
+    let team = pipeline(input, &["L 1"]);
+    let ada = pipeline(team.clone(), &["members ada"]);
+    assert_eq!(
+        ada.as_rows().unwrap(),
+        &[row! {"members" => json!([{"uid":"ada", "role":"dev"}])}]
+    );
+    assert_eq!(pipeline(team.clone(), &["ops members"]).items, team.items);
+}
+
+#[test]
+fn exact_table_columns_take_precedence_and_quotes_search_literal_text() {
+    let mut input = OutputResult::from_rows(vec![
+        row! {"id" => 1, "state" => "F", "note" => "service"},
+        row! {"id" => 2, "state" => "H", "note" => "service"},
+        row! {"id" => 3, "note" => "state", "state_code" => 7},
+    ]);
+    input.meta.display_columns = Some(vec!["id".into(), "state".into()]);
+    input.meta.display_column_labels = Some(vec!["ID".into(), "STATUS".into()]);
+    for stage in ["state", "status"] {
+        let output = pipeline(input.clone(), &[stage]);
+        assert_eq!(
+            output.as_rows().unwrap(),
+            &[row! {"state" => "F"}, row! {"state" => "H"}]
+        );
+    }
+    let partial = pipeline(input.clone(), &["stat"]);
+    assert_eq!(partial.items, input.items);
+    for (stage, id) in [(r#""F""#, 1), (r#""H""#, 2)] {
+        let output = pipeline(input.clone(), &[stage, "P id"]);
+        assert_eq!(output.as_rows().unwrap(), &[row! {"id" => id}]);
     }
 }
 

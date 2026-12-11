@@ -3,6 +3,7 @@ use crate::core::output_model::Group;
 use crate::core::row::Row;
 use anyhow::{Result, anyhow};
 use regex::Regex;
+use serde_json::Value;
 
 use crate::dsl::{
     eval::{
@@ -23,11 +24,38 @@ pub(crate) struct FilterPlan {
 
 impl FilterPlan {
     pub(crate) fn matches(&self, row: &Row) -> bool {
-        evaluate_row(row, &self.parsed)
+        self.matches_values(self.values(row).into_iter())
     }
 
-    fn matches_group_header_value(&self, value: &serde_json::Value) -> bool {
-        evaluate_values(std::iter::once(value), true, &self.parsed)
+    fn values(&self, row: &Row) -> Vec<Value> {
+        let key = &self.parsed.column.key_spec;
+        resolve_values(row, &key.token, key.exact)
+    }
+
+    fn matches_group(&self, group: &crate::core::output_model::Group) -> bool {
+        let mut header = crate::core::output_model::group_header_row(group);
+        if let Some(value) = header.remove(self.parsed.column.token()) {
+            return self.matches_values(std::iter::once(value));
+        }
+        let values = self.values(&header);
+        if !values.is_empty() {
+            return self.matches_values(values.into_iter());
+        }
+
+        // Negate once over the group. A teammate with another uid must not
+        // make a group containing Ada pass `F uid!=ada`.
+        self.matches_values(group.rows.iter().flat_map(|row| self.values(row)))
+    }
+
+    fn matches_values(&self, mut values: impl Iterator<Item = Value>) -> bool {
+        let spec = &self.parsed;
+        if spec.existence_check {
+            return values.any(|value| is_truthy(&value)) != spec.column.key_spec.negated;
+        }
+        let Some(rhs) = &spec.value else {
+            return false;
+        };
+        values.any(|value| matches_value(&value, spec.operator, rhs)) != spec.negated
     }
 }
 
@@ -49,8 +77,7 @@ pub fn apply(rows: Vec<Row>, spec: &str) -> Result<Vec<Row>> {
 #[cfg_attr(coverage_nightly, coverage(off))]
 /// Filters grouped output according to `spec`.
 ///
-/// Group headers and aggregates are tested first. Otherwise the predicate is
-/// applied to member rows and empty groups are dropped.
+/// Headers and aggregates take precedence over matching member fields.
 pub fn apply_groups(groups: Vec<Group>, spec: &str) -> Result<Vec<Group>> {
     let plan = compile(spec)?;
     apply_groups_with_plan(groups, &plan)
@@ -74,21 +101,13 @@ pub(crate) fn apply_set(
     mut set: crate::dsl::model::RowSet,
     plan: &FilterPlan,
 ) -> Result<crate::dsl::model::RowSet> {
-    let grouped = set.grouped;
-    set.partitions.retain_mut(|partition| {
-        if grouped {
-            let header = crate::core::output_model::group_header_row(partition);
-            let selector = &plan.parsed.column.key_spec;
-            if let Some(value) = header.get(&selector.token) {
-                return plan.matches_group_header_value(value);
-            }
-            if !resolve_values(&header, &selector.token, selector.exact).is_empty() {
-                return plan.matches(&header);
-            }
+    if set.grouped {
+        set.partitions.retain(|group| plan.matches_group(group));
+    } else {
+        for partition in &mut set.partitions {
+            partition.rows.retain(|row| plan.matches(row));
         }
-        partition.rows.retain(|row| plan.matches(row));
-        !grouped || !partition.rows.is_empty()
-    });
+    }
     Ok(set)
 }
 
@@ -285,38 +304,6 @@ fn parse_operator_token(token: &str) -> Option<Operator> {
         "~" => Some(Operator::Regex),
         _ => None,
     }
-}
-
-fn evaluate_row(row: &Row, spec: &ParsedFilterSpec) -> bool {
-    let values = resolve_values(row, &spec.column.key_spec.token, spec.column.key_spec.exact);
-    evaluate_values(values.iter(), !values.is_empty(), spec)
-}
-
-fn evaluate_values<'a>(
-    mut values: impl Iterator<Item = &'a serde_json::Value>,
-    has_values: bool,
-    spec: &ParsedFilterSpec,
-) -> bool {
-    if spec.existence_check {
-        let found = values.any(is_truthy);
-        return if spec.column.key_spec.negated {
-            !found
-        } else {
-            found
-        };
-    }
-
-    if !has_values {
-        return spec.negated;
-    }
-
-    let Some(value_spec) = &spec.value else {
-        return false;
-    };
-
-    let positive = values.any(|value| matches_value(value, spec.operator, value_spec));
-
-    if spec.negated { !positive } else { positive }
 }
 
 fn matches_value(value: &serde_json::Value, operator: Operator, rhs: &ComparisonValue) -> bool {
@@ -546,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_keep_matching_rows_when_headers_do_not_match() {
+    fn group_selection_retains_teammates_of_matching_rows() {
         let groups = vec![Group {
             groups: json!({"team": "ops"}).as_object().cloned().expect("object"),
             aggregates: serde_json::Map::new(),
@@ -562,11 +549,8 @@ mod tests {
             ],
         }];
 
-        let output = apply_groups(groups, "score >= 10").expect("group filter should work");
-
-        assert_eq!(output.len(), 1);
-        assert_eq!(output[0].rows.len(), 1);
-        assert_eq!(output[0].rows[0].get("uid"), Some(&json!("bob")));
+        let output = apply_groups(groups.clone(), "score >= 10").expect("group filter should work");
+        assert_eq!(output, groups);
     }
 
     #[test]

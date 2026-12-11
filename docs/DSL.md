@@ -63,9 +63,10 @@ terminal state. Filter the raw `stale` boolean to select stale tasks.
   (`P`, `A`, `C`, `G`, `VALUE`, `JQ`, `U`, `Z`, or cleanup that changes fields)
   clear it and render ordinary data. Every staged JSON result is a row array.
 
-`F`, bare search, `K`, `V`, and existence searches retain complete matching
-rows. They do not recursively remove members from arrays inside a row. For
-example, filtering a row by `members[].uid=alice` retains that whole row.
+`F` selects complete records. For example, `F members[].uid=alice` retains
+the record and all its members. A bare search like `alice` narrows matching
+lists in place. `P` chooses the fields to show.
+
 To work on individual members, explicitly extract/unroll them first:
 
 ```text
@@ -82,7 +83,7 @@ distinct addresses.
 
 | Stage | Syntax and meaning | Example |
 | --- | --- | --- |
-| Bare search | Case-insensitive key/value search; narrows one object or filters multiple objects | `running` |
+| Bare search | Show an exact field or search keys and values, narrowing matching lists | `running` |
 | `F` | `F field OP value`; operators `=`, `==`, `!=`, `>`, `>=`, `<`, `<=`, `~` | `F status.name=running` |
 | `P` | `P field[,field...] [!field...]`; keep/drop fields | `P id,status` |
 | `S` | `S field [asc\|desc] [AS num\|str\|ip] ...` | `S created_at desc id` |
@@ -134,18 +135,41 @@ keep field formatting such as relative times for fields that survive.
 
 ## Matching and selectors
 
-Quick search (`| term`) uses the number of rows entering that stage. With one
-object, it keeps fields whose names match. In every other field, it keeps only
-matching values and list items: scalar lists retain only matching items, and a
-value match inside a list of objects retains that whole object. With multiple
-objects, it filters rows and keeps each matching row whole.
-Negation (`| !term`) removes matching fields or list items from one object, or
-removes matching rows from multiple objects. Each group's member rows follow
-this rule independently, including after earlier pipeline stages.
+A bare pipe searches the result of the previous stage. A single unquoted
+word that names a field or path projects it across the whole table. The
+same choice applies to all rows, including rows where that field is missing.
+Canonical fields take precedence over unambiguous column labels. Addressed
+selectors can also project individual objects or list members.
 
-A term exactly naming a field projects only that field's complete value;
-selectors can also project addressed objects or list members. `?field` and
-`!?field` always filter by truthy presence or absence without narrowing fields.
+Otherwise words search keys and scalar values by case-insensitive substring.
+All words must match the same record. Include quotes in the DSL for a
+contiguous phrase or literal text such as `"F"`, `"!ops"` or `"a.b"`.
+Use `V` to search only values, even when the text names a field.
+
+```text
+| mail                  Show the mail field
+| nrec "RHEL 9"         Find records containing both terms
+| P uid groups | ops    Keep matching users and narrow matching lists
+| F groups=ops          Keep each matching user with all their groups
+```
+
+On a table, a text match keeps the row's other fields for context. Matching
+lists keep only matching elements, including repeated values. A matching
+object in a list retains its identifying fields while its own lists narrow
+recursively. Terms can come from a parent and a member, but cannot be
+assembled from two different members of the same list. For example,
+`ops ada` can match Ada in an ops team. In a research team it cannot combine
+Ada's name with Bob's ops role.
+
+When one ungrouped object enters the stage, quick search keeps only matching
+fields and list items. This includes a table narrowed to one row by a prior
+stage. Group members remain table rows for bare searches, even in a group
+of one. Help and intro searches keep complete matching lines.
+
+Explicit scopes and operators use their existing per-partition rule.
+For example, `!term` removes matching fields or items from one object and
+removes matching rows from multiple objects. `?field` and `!?field` always
+test truthy presence or absence without narrowing fields.
 
 Quick search supports these prefixes, with or without intervening spaces:
 
@@ -240,10 +264,21 @@ own group, so a host with two siteadmins counts under both. A row joins each
 group once even if a list repeats an element. An empty list joins the
 null/missing-value group, as does explicit `field[]`. Group header names must
 be distinct after aliases resolve. Lists of objects still need a leaf field.
-Row operations such as `P`, `U`, `VALUE`, quick search and clean run within
-each partition.
-`F` tests matching header/aggregate fields first; otherwise it filters members
-and removes empty groups. `S` and `L` order/limit groups. `A` adds one aggregate
+Row operations such as `P`, `U`, `VALUE` and clean run within each partition.
+
+`F` selects complete groups. A header or aggregate field takes precedence.
+Otherwise matching any member keeps the whole group. Negation applies once
+to the group, so `F uid!=ada` excludes every group containing Ada.
+A bare text search keeps matching members and drops empty groups. A match
+on the header or aggregate supplies context for all members.
+
+```text
+G team | F uid=ada | C   Count everyone on Ada's team
+F uid=ada | G team | C   Count Ada's own rows by team
+G team | ada | C         Count matching members in each surviving team
+```
+
+`S` and `L` order/limit groups. `A` adds one aggregate
 per group; `Z` emits keys and aggregates as ordinary rows. Previously computed
 aggregates remain snapshots until explicitly recomputed.
 

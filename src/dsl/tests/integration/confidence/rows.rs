@@ -79,10 +79,8 @@ fn nested_row_pipeline_fanout_filter_project_sort_preserves_selected_records() {
     );
 }
 
-// Protects grouped execution as a distinct mode: filtering after grouping must
-// operate over member rows and aggregation must reflect the filtered members.
 #[test]
-fn grouped_pipeline_filter_then_aggregate_uses_member_rows_not_headers() {
+fn grouped_pipeline_aggregates_all_members_of_selected_departments() {
     let rows = vec![
         row(json!({"dept": "sales", "env": "prod", "amount": 100})),
         row(json!({"dept": "sales", "env": "dev", "amount": 30})),
@@ -101,9 +99,9 @@ fn grouped_pipeline_filter_then_aggregate_uses_member_rows_not_headers() {
 
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].groups["dept"], json!("eng"));
-    assert_eq!(groups[0].aggregates["total"], json!(50));
+    assert_eq!(groups[0].aggregates["total"], json!(120));
     assert_eq!(groups[1].groups["dept"], json!("sales"));
-    assert_eq!(groups[1].aggregates["total"], json!(100));
+    assert_eq!(groups[1].aggregates["total"], json!(130));
 }
 
 // Protects the "no matches" end state for a composed pipeline so later stages

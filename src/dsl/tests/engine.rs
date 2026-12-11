@@ -313,14 +313,14 @@ fn grouped_output_row_transforms_preserve_group_container_unit() {
         let OutputItems::Groups(bare_groups) = bare_quick.items else {
             panic!("expected grouped output");
         };
-        assert_eq!(bare_groups[0].rows.len(), 1);
+        assert_eq!(bare_groups[0].rows.len(), 2);
 
         let filtered = apply_output_pipeline(grouped.clone(), &["F uid=alice".to_string()])
             .expect("grouped filter should succeed");
         let OutputItems::Groups(filtered_groups) = filtered.items else {
             panic!("expected grouped output");
         };
-        assert_eq!(filtered_groups[0].rows.len(), 1);
+        assert_eq!(filtered_groups[0].rows.len(), 2);
 
         let cleaned = apply_output_pipeline(grouped.clone(), &["? uid".to_string()])
             .expect("grouped clean should succeed");
