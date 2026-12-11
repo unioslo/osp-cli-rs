@@ -100,6 +100,7 @@ pub struct NativeParseFailure<'a> {
 /// resolved config snapshot and runtime hints they need to behave like the host
 /// would, without exposing the whole app runtime for ad hoc coupling.
 #[non_exhaustive]
+#[derive(Clone)]
 pub struct NativeCommandContext<'a> {
     /// Current resolved config snapshot for this execution.
     pub config: &'a ResolvedConfig,

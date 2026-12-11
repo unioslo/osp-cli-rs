@@ -644,10 +644,7 @@ impl RenderTarget {
     pub fn screen(settings: &RenderSettings) -> Self {
         if !settings.runtime.stdout_is_tty {
             Self::Pipe
-        } else if matches!(
-            settings.runtime.command_scope,
-            crate::core::CommandScope::OneShot
-        ) {
+        } else if settings.runtime.command_scope.is_one_shot() {
             Self::OneShotScreen
         } else {
             Self::ReplScreen
@@ -767,10 +764,9 @@ impl RenderSettings {
         let theme_name = theme::normalize_theme_name(&theme.id);
 
         ResolvedRenderSettings {
-            command_prefixes_enabled: self.command_prefixes.enabled(!matches!(
-                self.runtime.command_scope,
-                crate::core::CommandScope::OneShot
-            )),
+            command_prefixes_enabled: self
+                .command_prefixes
+                .enabled(!self.runtime.command_scope.is_one_shot()),
             document_literal_commands: Vec::new(),
             display_limits: false,
             table_hints: self.table_hints,
