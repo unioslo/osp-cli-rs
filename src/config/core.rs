@@ -1501,6 +1501,7 @@ pub(crate) struct BootstrapConfigExplain {
 pub struct ResolvedConfig {
     pub(crate) key_map: super::ConfigKeyMap,
     pub(crate) active_profile: String,
+    pub(crate) active_profile_source: ActiveProfileSource,
     pub(crate) terminal: Option<String>,
     pub(crate) known_profiles: BTreeSet<String>,
     pub(crate) values: BTreeMap<String, ResolvedValue>,
@@ -1527,6 +1528,13 @@ impl ResolvedConfig {
     /// Returns the profile selected for resolution.
     pub fn active_profile(&self) -> &str {
         &self.active_profile
+    }
+
+    /// Returns the explicitly selected profile when resolution overrode
+    /// `profile.default`, even if the names happen to be identical.
+    pub fn profile_override(&self) -> Option<&str> {
+        (self.active_profile_source == ActiveProfileSource::Override)
+            .then_some(self.active_profile())
     }
 
     /// Returns the terminal selector used during resolution, if any.

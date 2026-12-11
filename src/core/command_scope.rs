@@ -8,6 +8,9 @@ pub enum CommandScope {
     /// A terminal shell running a one-shot invocation.
     #[default]
     OneShot,
+    /// A shell invocation with product-selected, unquoted root arguments.
+    /// Only include non-sensitive selectors needed to recover the same context.
+    OneShotWithArgs(Vec<String>),
     /// The REPL prompt outside any command shell.
     ReplRoot,
     /// A REPL command shell.
@@ -20,6 +23,11 @@ pub enum CommandScope {
 }
 
 impl CommandScope {
+    /// Whether command suggestions will be typed at a system shell.
+    pub fn is_one_shot(&self) -> bool {
+        matches!(self, Self::OneShot | Self::OneShotWithArgs(_))
+    }
+
     /// Creates a failure with an executable hint retained independently of text.
     /// `suffix` supplies punctuation or an explanation after the command.
     pub fn run_hint(&self, message: impl Into<String>, line: &str, suffix: &str) -> CommandHint {
@@ -39,6 +47,8 @@ impl CommandScope {
     ///     root_words: ["help".to_string()].into(),
     /// };
     /// assert_eq!(CommandScope::OneShot.command("orch task wait 42"), "osp orch task wait 42");
+    /// let selected = CommandScope::OneShotWithArgs(vec!["--profile".into(), "ops team".into()]);
+    /// assert_eq!(selected.command("task wait 42"), r"osp --profile ops\ team task wait 42");
     /// assert_eq!(CommandScope::ReplRoot.command("orch task wait 42"), "orch task wait 42");
     /// assert_eq!(orch.command("orch task wait 42"), "task wait 42");
     /// assert_eq!(orch.command("sudo orch task approve 42"), "sudo task approve 42");
@@ -50,7 +60,20 @@ impl CommandScope {
         let line = line.trim();
         let line = line.strip_prefix("osp ").unwrap_or(line).trim();
         match self {
-            Self::OneShot => format!("osp {line}").trim_end().to_string(),
+            Self::OneShot | Self::OneShotWithArgs(_) => {
+                let mut command = "osp".to_string();
+                if let Self::OneShotWithArgs(args) = self {
+                    for arg in args {
+                        command.push(' ');
+                        command.push_str(&super::escape_for_shell(arg));
+                    }
+                }
+                if !line.is_empty() {
+                    command.push(' ');
+                    command.push_str(line);
+                }
+                command
+            }
             Self::ReplRoot => line.to_string(),
             Self::ReplShell { root, root_words } => {
                 let (sudo, command) = line

@@ -490,10 +490,7 @@ pub(crate) fn run_cli_command(
         let choices = super::host::report_hint_commands(report, ui.verbosity, None)
             .as_ref()
             .map_or(0, Vec::len);
-        let hint_action = if matches!(
-            ui.render_settings.runtime.command_scope,
-            crate::core::CommandScope::OneShot
-        ) {
+        let hint_action = if ui.render_settings.runtime.command_scope.is_one_shot() {
             None
         } else {
             crate::repl::lifecycle::hint_action(
